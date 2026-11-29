@@ -42,7 +42,7 @@ jobs:
       - name: Check formatting
         run: moon fmt --check
       - name: Check script formatting
-        run: moon fmt --check scripts/check_cli.mbtx scripts/check_consumer.mbtx scripts/generate_codepages.mbtx scripts/generate_mount_case.mbtx scripts/oracle.mbtx scripts/ci_oracle.mbtx scripts/probe_windows_codepages.mbtx
+        run: moon fmt --check scripts/check_cli.mbtx scripts/check_consumer.mbtx scripts/generate_codepages.mbtx scripts/generate_mount_case.mbtx scripts/oracle.mbtx scripts/ci_oracle.mbtx scripts/probe_windows_codepages.mbtx scripts/prepare_moonx.mbtx
       - name: Check public interfaces
         run: moon info --target all
       - name: Reject interface drift
@@ -58,6 +58,10 @@ jobs:
           --out "${{ github.workspace }}/_build/cli-evidence"
       - name: Inspect package contents
         run: moon package --list
+      - name: Provide the installed toolchain's moonx entry point
+        if: github.event_name == 'workflow_dispatch' && inputs.registry_version != ''
+        shell: pwsh
+        run: moon run --deny-warn scripts/prepare_moonx.mbtx -- (Get-Command moon -CommandType Application).Source
       - name: Verify the published CLI through moonx
         if: github.event_name == 'workflow_dispatch' && inputs.registry_version != ''
         env:

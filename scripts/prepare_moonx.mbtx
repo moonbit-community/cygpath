@@ -1,0 +1,29 @@
+----
+import {
+  "moonbitlang/async@0.22.10/fs",
+  "moonbitlang/core/env",
+}
+----
+
+///|
+async fn main {
+  guard @env.args()[1:] is [moon] &&
+    moon.replace_all(old="\\", new="/").rev_split_once("/") is Some((bin, name)) else {
+    fail("usage: prepare_moonx.mbtx ABSOLUTE_MOON_EXECUTABLE")
+  }
+  let launcher = match name {
+    "moon" => "moonx"
+    "moon.exe" => "moonx.exe"
+    _ => fail("expected the installed moon executable")
+  }
+  let entry = bin.to_owned() + "/" + launcher
+  // The toolchain dispatches moonx by executable name.
+  if !@fs.exists(entry) {
+    @fs.write_file(
+      entry,
+      @fs.read_file(moon),
+      permission=0o755,
+      create_mode=CreateNew,
+    )
+  }
+}
