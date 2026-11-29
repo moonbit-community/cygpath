@@ -123,7 +123,7 @@ async fn InstallTable::add(
       if !flags.contains("override") {
         return true
       }
-      flags.add("immutable")
+      flags.insert("immutable")
     }
     break index
   } nobreak {
@@ -261,10 +261,10 @@ async fn InstallTable::read_fstab(
     let mut system = true
     let mut flags : @hashset.HashSet[String] = @hashset.from_array([])
     if kind == "cygdrive" {
-      flags.add("posix=0")
+      flags.insert("posix=0")
     }
     if kind == "usertemp" {
-      flags.add("immutable")
+      flags.insert("immutable")
     }
     let mut known = true
     let options = if options.has_suffix(",") {
@@ -290,7 +290,7 @@ async fn InstallTable::read_fstab(
         | "noacl"
         | "notexec"
         | "sparse"
-        | "text" => flags.add(flag.to_owned())
+        | "text" => flags.insert(flag.to_owned())
         _ => known = false
       }
     }
@@ -318,7 +318,7 @@ async fn InstallTable::read_fstab(
         }
         flags = inherited.copy()
         flags.remove("immutable")
-        flags.add("bind")
+        flags.insert("bind")
         system = owner
       }
       source = @filename.decode(native)

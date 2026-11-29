@@ -60,7 +60,7 @@ fn encode_iso2022_cn_kr(text : String, page : Int32) -> Bytes {
     if value > 0xff {
       let plane = if (value & 0x80) == 0 { 2 } else { 1 }
       if plane != last_plane {
-        out.write_bytes(if plane == 1 { designation } else { b"\x1b$*H" })
+        out.write_bytesview(if plane == 1 { designation } else { b"\x1b$*H" })
         last_plane = plane
       }
       if !shifted {
@@ -103,7 +103,7 @@ fn encode_hz(text : String) -> Bytes {
     let lead = bytes[i]
     if lead >= 0x80 {
       if !shifted {
-        out.write_bytes(b"~{")
+        out.write_bytesview(b"~{")
         shifted = true
       }
       out.write_byte(lead & 0x7f)
@@ -111,7 +111,7 @@ fn encode_hz(text : String) -> Bytes {
       continue i + 2
     }
     if shifted {
-      out.write_bytes(b"~}")
+      out.write_bytesview(b"~}")
       shifted = false
     }
     if lead == b'~' {

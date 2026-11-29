@@ -54,6 +54,7 @@ Serialize Moon commands and use fresh evidence directories:
 ```sh
 moon check --target all --deny-warn
 moon test --target wasm --deny-warn
+moon test lib --target native --deny-warn
 moon run --deny-warn scripts/oracle.mbtx self-test
 moon run --deny-warn scripts/ci_oracle.mbtx self-test
 moon test --deny-warn scripts/check_cli.mbtx

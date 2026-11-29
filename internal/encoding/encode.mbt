@@ -42,7 +42,7 @@ fn numeric_table(codepage : Int32) -> (Bytes, Int32)? {
 fn join_chunks(chunks : Array[Bytes]) -> Bytes {
   let output = @buffer.Buffer()
   for chunk in chunks {
-    output.write_bytes(chunk)
+    output.write_bytesview(chunk)
   }
   output.to_bytes()
 }

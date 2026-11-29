@@ -29,7 +29,7 @@ fn encode_iso2022_jp(text : String, page : Int32) -> Bytes {
       _ => Jis0208
     }
     if designated != set {
-      out.write_bytes(
+      out.write_bytesview(
         match set {
           Ascii => b"\x1b(B"
           Kana if page == 50222 => b"\x1b(J\x0e"
@@ -52,7 +52,7 @@ fn encode_iso2022_jp(text : String, page : Int32) -> Bytes {
     )
   }
   if designated != Ascii {
-    out.write_bytes(b"\x1b(B")
+    out.write_bytesview(b"\x1b(B")
   }
   out.to_bytes()
 }

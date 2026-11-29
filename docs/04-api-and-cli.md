@@ -143,10 +143,8 @@ Local invocation:
 moon run --target wasm . -- -u 'C:\work\demo.txt'
 ```
 
-Mooncakes has a September release at `ZSeanYves/cygpath@0.1.0`. On macOS,
-`moonx ZSeanYves/cygpath@0.1.0 -u 'C:\work\demo.txt'` returned
-`/cygdrive/c/work/demo.txt`. The November validation branch still carries
-the same version in its manifest. Its changes require a new owner release.
+Mooncakes provides `ZSeanYves/cygpath@0.1.1`. The installation-aware Wasm
+CLI uses development version `0.1.2` pending a new owner release.
 [Release tracking](https://github.com/moonbit-community/cygpath/issues/13)
 
 Use the root coordinate to run a published version.
@@ -161,7 +159,7 @@ The `--` above separates `moon run` arguments. Cygpath itself accepts normal
 short flags such as `-h`, `-u`, and `-aw`. The development version output is:
 
 ```text
-cygpath (MoonBit) 0.1.0
+cygpath (MoonBit) 0.1.2
 Profiles: cygwin, msys2
 ```
 
@@ -560,7 +558,14 @@ There is no blanket CR/LF rejection in NAME arguments or results: POSIX output
 can contain embedded line breaks before the final LF. Therefore output is not an
 unambiguous one-line serialization of arbitrary path strings. Only encoded path
 bytes are affected by `-C`; record LF, help/version, and diagnostics use the
-specified raw/UTF-8 protocol without host newline translation.
+specified raw/UTF-8 protocol without host newline translation. On Windows the
+native parent can pass a disk file or a pipe as either standard stream. Cygwin
+selects the mode of a disk file from its actual destination. The Wasm host
+exposes a standard-stream descriptor and path-based filesystem queries. The
+CLI cannot recover that descriptor's destination to select its mount. The
+Windows oracle retains separate stdout and stderr bytes for disk and pipe
+under text and binary mounts in `redirected-streams.json`.
+[Inherited output handles](https://github.com/moonbit-community/cygpath/issues/15)
 
 Process NAMEs or file records in order, stopping on the first failure. Earlier
 successful output remains visible. Convert an entire PATH list before writing

@@ -197,4 +197,4 @@ The earlier 23 reviewed profile/case differences are historical discovery record
 
 Pure extensions may be implemented and verified alongside P3; phase names are acceptance boundaries rather than mandatory sequencing. The completed P3 matrix includes the implemented per-line options, root-local paths, and encoder catalog. New algorithms or environmental capabilities require a new declared scope and evidence; their feasibility must not be confused with prior implementation.
 
-Publication remains the repository owner's action. Keep root `main.mbt` and the command coordinate `moonx ZSeanYves/cygpath`, followed by ordinary options such as `-h` or `-u`. Version `0.1.0` remains development metadata until a release is chosen. A green source/build matrix does not establish registry publication or exact-version consumer retrieval.
+Publication remains the repository owner's action. Keep root `main.mbt` and the command coordinate `moonx ZSeanYves/cygpath`, followed by ordinary options such as `-h` or `-u`. The installation-aware CLI uses development version `0.1.2`. A green source/build matrix does not establish registry publication or exact-version consumer retrieval.

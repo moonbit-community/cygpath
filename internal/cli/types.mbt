@@ -176,7 +176,7 @@ async fn encoded_long_names(
     if index > 0 {
       out.write_byte(b';')
     }
-    out.write_bytes(encode_name(expand(wide_name_path(name)), page))
+    out.write_bytesview(encode_name(expand(wide_name_path(name)), page))
   }
   out.to_bytes()
 }

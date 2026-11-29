@@ -26,6 +26,8 @@ jobs:
         run: moon check --target all --deny-warn
       - name: Test Wasm
         run: moon test --target wasm --deny-warn
+      - name: Test the public library on Native
+        run: moon test lib --target native --deny-warn
       - name: Test oracle collector mechanics
         run: moon run --deny-warn scripts/oracle.mbtx self-test
       - name: Test Windows oracle gate mechanics

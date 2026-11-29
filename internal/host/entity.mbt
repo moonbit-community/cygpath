@@ -91,7 +91,7 @@ pub async fn network_server_exists(server : String) -> Bool {
     }
     true
   } catch {
-    @socket.ResolveHostnameError(_) =>
+    @socket.ResolveHostnameError::_ =>
       raise NameLookupUnavailable(
         "Windows host resolver could not confirm " + @debug.to_string(server),
       )

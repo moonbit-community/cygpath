@@ -100,7 +100,7 @@ flowchart TD
 - `internal/host` owns argv, streams, exit and optional Windows installation discovery. It reads fstab into a library `Context`; the library never calls the host.
 - Root composes those packages. No lower package depends on the executable root.
 
-The Wasm executable uses the toolchain's experimental `moonbitlang/core/async` for files and streams and `moonbitlang/core/env` for process context and exit. External `async` and `x/crypto` are standalone tooling dependencies only. Product conversion launches no subprocesses.
+The Wasm executable uses the toolchain's experimental `moonbitlang/core/async` for files and streams and `moonbitlang/core/env` for process context and exit. The host adapter uses `moonbitlang/x/fs` for file identity. Standalone tooling uses external `async` and `x/crypto`. Product conversion launches no subprocesses.
 
 The encoder uses 110 tables from the original archive and three Windows mappings from Unicode ICU data. The seven ISO-2022/HZ selectors implement Windows shift sequences and use the JIS, Wansung, GB2312 and CNS mappings for their character sets. UTF-8, UTF-7 and GB18030-2000 have separate encoders. The MSYS2 sorting helpers adapt BSD-3-Clause newlib code with its full notice retained. [Data and implementation provenance](01-upstream-and-scope.md#3-licensing-and-implementation-provenance).
 
