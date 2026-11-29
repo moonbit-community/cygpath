@@ -85,7 +85,7 @@ flowchart TD
 - `internal/host` performs argv, file/stream, and exit operations. It does not interpret drives, mounts, or cygdrive and does not depend on CLI or library business types.
 - Root composes those packages. No lower package depends on the executable root.
 
-`moonbitlang/async@0.22.4` supplies the async runtime and general file/stream facilities; `moonbitlang/x@0.5.5` supplies process exit. Both declare Apache-2.0. Test scripts additionally use process APIs and SHA-256. Their backend internals are runtime implementation details, not project-owned conversion FFI. Product conversion launches no subprocesses.
+`moonbitlang/async@0.22.10` supplies the async runtime and general file/stream facilities; `moonbitlang/core/env` supplies process exit. Only standalone tooling imports `moonbitlang/x@0.5.8` for SHA-256. Their backend internals are runtime implementation details, not project-owned conversion FFI. Product conversion launches no subprocesses.
 
 The 111 archived table identities retain separate Unicode/Microsoft notices; 110 legacy numeric pages are enabled plus UTF-8. The MSYS2 sorting helpers adapt BSD-3-Clause newlib code with its full notice retained. These permissions do not relicense GPL/LGPL Cygwin runtime implementation. See [provenance](01-upstream-and-scope.md#3-licensing-and-implementation-provenance).
 

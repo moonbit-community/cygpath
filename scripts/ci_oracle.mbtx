@@ -1,19 +1,19 @@
 ----
 import {
-  "moonbitlang/async@0.22.4",
-  "moonbitlang/async@0.22.4/fs",
-  "moonbitlang/async@0.22.4/process",
-  "moonbitlang/async@0.22.4/stdio",
+  "moonbitlang/async@0.22.10",
+  "moonbitlang/async@0.22.10/fs",
+  "moonbitlang/async@0.22.10/process",
+  "moonbitlang/async@0.22.10/stdio",
   "moonbitlang/core/env",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
   "moonbitlang/core/string",
-  "moonbitlang/x@0.5.5/crypto",
-  "moonbitlang/x@0.5.5/sys",
+  "moonbitlang/x@0.5.8/crypto",
 }
 ----
 
 ///|
+#derive(ToJson)
 struct Probe {
   program : String
   argv : Array[String]
@@ -30,9 +30,10 @@ struct Probe {
   start_unix_ms : UInt64
   elapsed_ms : Int64
   deadline_ms : Int32
-} derive(ToJson)
+}
 
 ///|
+#derive(ToJson)
 struct GateCase {
   profile : String
   suite : String
@@ -49,7 +50,7 @@ struct GateCase {
   project_stdout_sha256 : String?
   project_stderr_sha256 : String?
   project_exit_code : Int32?
-} derive(ToJson)
+}
 
 ///|
 fn require(condition : Bool, message : String) -> Unit raise {
@@ -1605,7 +1606,7 @@ async fn main {
       @stdio.stderr.write("ci_oracle: " + error.to_string() + "\n") catch {
         _ => ()
       }
-      @sys.exit(1)
+      @env.exit(1)
     }
   }
 }

@@ -197,7 +197,7 @@ test "list length failure reports the whole original operand atomically" {
         error
         is @cli.ListConversion(
           _,
-          @lib.ListEntryError(index=1, @lib.PathTooLong(_))
+          @lib.ListEntryError(index=1, @lib.PathTooLong(_)),
         ),
       )
       assert_eq(error.exit_code(), 1)
@@ -221,7 +221,7 @@ test "list drive-prefix failure preserves its typed cause and wrapper diagnostic
         error
         is @cli.ListConversion(
           _,
-          @lib.ListEntryError(index=1, @lib.InvalidDrivePrefix)
+          @lib.ListEntryError(index=1, @lib.InvalidDrivePrefix),
         ),
       )
       assert_eq(error.exit_code(), 1)

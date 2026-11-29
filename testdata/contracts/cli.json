@@ -24,7 +24,7 @@
       "argv": [
         "--version"
       ],
-      "stdout_text": "cygpath (MoonBit) 0.1.0\nProfiles: cygwin, msys2\n",
+      "stdout_text": "cygpath (MoonBit) 0.1.1\nProfiles: cygwin, msys2\n",
       "stderr_text": "",
       "exit_code": 0
     },

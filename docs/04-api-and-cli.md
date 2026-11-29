@@ -129,7 +129,7 @@ The `--` above separates `moon run` arguments. Cygpath itself accepts normal
 short flags such as `-h`, `-u`, and `-aw`. The development version output is:
 
 ```text
-cygpath (MoonBit) 0.1.0
+cygpath (MoonBit) 0.1.1
 Profiles: cygwin, msys2
 ```
 

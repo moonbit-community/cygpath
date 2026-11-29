@@ -1,14 +1,14 @@
 ----
 import {
-  "moonbitlang/async@0.22.4",
-  "moonbitlang/async@0.22.4/fs",
-  "moonbitlang/async@0.22.4/process",
+  "moonbitlang/async@0.22.10",
+  "moonbitlang/async@0.22.10/fs",
+  "moonbitlang/async@0.22.10/process",
   "moonbitlang/core/env",
   "moonbitlang/core/buffer",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
   "moonbitlang/core/string",
-  "moonbitlang/x@0.5.5/crypto",
+  "moonbitlang/x@0.5.8/crypto",
 }
 ----
 
@@ -27,7 +27,7 @@ fn words(line : String) -> Array[String] {
 ///|
 fn number(text : String) -> Int32 raise {
   if text.has_prefix("0x") {
-    @string.parse_int(text[2:].to_owned(), base=16)
+    @string.parse_int(text[2:].to_owned(), radix=16)
   } else {
     @string.parse_int(text)
   }

@@ -1,18 +1,19 @@
 ----
 import {
-  "moonbitlang/async@0.22.4",
-  "moonbitlang/async@0.22.4/fs",
-  "moonbitlang/async@0.22.4/process",
+  "moonbitlang/async@0.22.10",
+  "moonbitlang/async@0.22.10/fs",
+  "moonbitlang/async@0.22.10/process",
   "moonbitlang/core/env",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/encoding/hex",
   "moonbitlang/core/json",
   "moonbitlang/core/string",
-  "moonbitlang/x@0.5.5/crypto",
+  "moonbitlang/x@0.5.8/crypto",
 }
 ----
 
 ///|
+#derive(@json.FromJson, ToJson)
 struct Fixture {
   case_id : String
   category : String
@@ -27,18 +28,20 @@ struct Fixture {
   stderr_text : String?
   stderr_file : String?
   exit_code : Int32
-} derive(@json.FromJson, ToJson)
+}
 
 ///|
+#derive(@json.FromJson, ToJson)
 struct Suite {
   schema_version : Int32
   validation_kind : String
   source : Array[String]
   profile : String
   cases : Array[Fixture]
-} derive(@json.FromJson, ToJson)
+}
 
 ///|
+#derive(ToJson)
 struct Observation {
   case_id : String
   backend : String
@@ -64,7 +67,7 @@ struct Observation {
   stderr_path : String
   stderr_length : Int32
   stderr_sha256 : String
-} derive(ToJson)
+}
 
 ///|
 fn digest(data : Bytes) -> String {

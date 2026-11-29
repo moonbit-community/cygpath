@@ -1,6 +1,6 @@
 name = "ZSeanYves/cygpath"
 
-version = "0.1.0"
+version = "0.1.1"
 
 readme = "README.md"
 
@@ -15,25 +15,5 @@ preferred_target = "wasm"
 description = "A MoonBit implementation of Cygwin-style path conversion (in development)."
 
 import {
-  "moonbitlang/async@0.22.4",
-  "moonbitlang/x@0.5.5",
+  "moonbitlang/async@0.22.10",
 }
-
-options(
-  exclude: [
-    "docs/",
-    "scripts/",
-    "testdata/",
-    "AGENTS.md",
-    "**/*_test.mbt",
-    "**/*_wbtest.mbt",
-    "**/*_benchmark.mbt",
-    ".github/",
-    ".gitattributes",
-    ".gitignore",
-    ".moonagent/",
-    ".mooncakes/",
-    "_build/",
-    "target/",
-  ],
-)

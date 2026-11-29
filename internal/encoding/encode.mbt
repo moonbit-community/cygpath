@@ -13,7 +13,7 @@ pub fn supported(codepage : Int32) -> Bool {
 fn join_chunks(chunks : Array[Bytes]) -> Bytes {
   let output = @buffer.Buffer()
   for chunk in chunks {
-    output.write_bytes(chunk)
+    output.write_bytesview(chunk)
   }
   output.to_bytes()
 }

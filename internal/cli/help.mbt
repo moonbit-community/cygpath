@@ -1,6 +1,6 @@
 ///|
 pub fn version_text() -> String {
-  "cygpath (MoonBit) 0.1.0\nProfiles: cygwin, msys2\n"
+  "cygpath (MoonBit) 0.1.1\nProfiles: cygwin, msys2\n"
 }
 
 ///|

@@ -32,8 +32,8 @@ precedence, per-record state, errors, and remaining unsupported capabilities.
 
 | Dependency or source | Version/provenance | Use |
 | --- | --- | --- |
-| Official MoonBit async | 0.22.4, Apache-2.0 | General-purpose I/O/runtime; subprocesses in test tooling |
-| Official MoonBit x | 0.5.5, Apache-2.0 | Host exit; test-evidence SHA-256 |
+| Official MoonBit async | 0.22.10, Apache-2.0 | General-purpose I/O/runtime; subprocesses in test tooling |
+| Official MoonBit x | 0.5.8, Apache-2.0 | Standalone tooling only: SHA-256 for fixtures and evidence |
 | MoonBit core | Recorded compiler, Apache-2.0 | Pure collections/encoding and runtime facilities |
 | Unicode/Microsoft encoding tables | Pinned source manifests in `third_party/` | Pure numeric-code-page data; preserve supplied licenses |
 | newlib sorting adaptation | Pinned source and BSD-3-Clause notice in `third_party/newlib/` | Observable MSYS2 mount-order behavior |

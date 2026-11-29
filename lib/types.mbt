@@ -1,9 +1,10 @@
 ///|
 /// The input grammar, independent of the machine running the conversion.
+#derive(Eq, Debug)
 pub(all) enum InputSyntax {
   Windows
   Posix
-} derive(Eq, Debug)
+}
 
 ///|
 pub extend InputSyntax with Eq::{equal, not_equal}
@@ -13,11 +14,12 @@ pub extend InputSyntax with @debug.Debug::{to_repr}
 
 ///|
 /// Mixed paths use Windows semantics with forward slashes.
+#derive(Eq, Debug)
 pub(all) enum OutputFormat {
   Windows
   Mixed
   Posix
-} derive(Eq, Debug)
+}
 
 ///|
 pub extend OutputFormat with Eq::{equal, not_equal}
@@ -27,10 +29,11 @@ pub extend OutputFormat with @debug.Debug::{to_repr}
 
 ///|
 /// Selects mount ordering and default drive prefix without detecting the host.
+#derive(Eq, Debug)
 pub(all) enum Profile {
   Cygwin
   Msys2
-} derive(Eq, Debug)
+}
 
 ///|
 pub extend Profile with Eq::{equal, not_equal}
@@ -40,10 +43,11 @@ pub extend Profile with @debug.Debug::{to_repr}
 
 ///|
 /// Controls unmatched drive paths; explicit mounts always take precedence.
+#derive(Eq, Debug)
 pub(all) enum UnixPrefix {
   Configured
   ProcCygdrive
-} derive(Eq, Debug)
+}
 
 ///|
 pub extend UnixPrefix with Eq::{equal, not_equal}
@@ -54,10 +58,11 @@ pub extend UnixPrefix with @debug.Debug::{to_repr}
 ///|
 /// Mount comparison policy. ASCII folding does not implement Windows Unicode
 /// case equivalence. Drive letters are always compared without case.
+#derive(Eq, Debug)
 pub(all) enum MountCase {
   Sensitive
   AsciiInsensitive
-} derive(Eq, Debug)
+}
 
 ///|
 pub extend MountCase with Eq::{equal, not_equal}
@@ -85,6 +90,7 @@ pub struct Context {
 }
 
 ///|
+#derive(Eq)
 priv enum PathRoot {
   Relative
   PosixRoot
@@ -92,7 +98,7 @@ priv enum PathRoot {
   DriveRelative(String)
   WindowsRooted
   Unc(String, String)
-} derive(Eq)
+}
 
 ///|
 priv struct ParsedPath {
