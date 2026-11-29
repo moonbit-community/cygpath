@@ -1,6 +1,33 @@
 # Remote Validation
 
-## Accepted code baseline
+## November Wasm validation
+
+On 2026-11-21, [`28c97fb`](https://github.com/moonbit-community/cygpath/commit/28c97fbcfc5596398161ca78955855d573ce8e12)
+passed 170 tests, 113 CLI process cases and the external Wasm library consumer on
+Linux, macOS and Windows. [Three-host checks](https://github.com/moonbit-community/cygpath/actions/runs/44856811698)
+
+| Official runtime and mount context | Exact stdout, stderr and exit status in collection and replay | Additional checks |
+| --- | ---: | ---: |
+| Cygwin default | 866 | 242 |
+| Cygwin custom | 924 | 12 |
+| MSYS2 default | 866 | 115 |
+| MSYS2 custom | 924 | 12 |
+| **Total** | **3,580** | **381** |
+
+All four jobs passed their coverage audits and fault drills. An additional
+72 malformed-input and 16 unavailable-code-page observations exercised the
+CLI's rejection behavior. The Windows artifacts include the per-process bytes,
+environment and comparison summaries. [Windows oracle](https://github.com/moonbit-community/cygpath/actions/runs/44856811719)
+
+Each default context compared 14 installation `usertemp` cases, including the
+260/261 UTF-16 boundary, selection of the next candidate and fallback to the
+running Windows directory. Both runtimes also exercised relative DOS operands,
+long host paths and NT null-device input. The Cygwin job also records Win32 encoder output for every valid BMP
+scalar on seven ISO-2022/HZ pages. Open host-dependent behavior includes live
+session mounts, NTFS alternate names and redirected shell folders.
+[Remaining compatibility work](https://github.com/moonbit-community/cygpath/issues/9)
+
+## September accepted code baseline
 
 On **2026-09-28**, commit
 [`b32dd7448658bc251b216ba93a5c120ef54fdbc9`](https://github.com/moonbit-community/cygpath/commit/b32dd7448658bc251b216ba93a5c120ef54fdbc9)
@@ -8,6 +35,10 @@ passed [Check run 36385821361](https://github.com/moonbit-community/cygpath/acti
 and [Windows oracle run 36385821354](https://github.com/moonbit-community/cygpath/actions/runs/36385821354).
 All three contract jobs and all four official comparison jobs succeeded.
 This completes P3 for the frozen explicit-context portable matrix.
+
+The current Wasm gate compares `utf8-invalid-windows-output` for exact equality.
+The four archived official processes each wrote `ef 83 bf 0a` and exited zero.
+The September counts below retain their original classification.
 
 [`p3-evidence.json`](../testdata/oracle/p3-evidence.json) is the retained summary.
 It was generated only after checking every job conclusion, clean project SHA,
@@ -154,7 +185,7 @@ archives when investigating a specific case.
 The code is a validated candidate for the documented portable subset. It does
 not resolve filesystem entities, provide 8.3 names or system-directory lookup,
 discover ANSI/OEM settings, or implement non-ASCII Windows mount folding.
-Stateful encodings and GB18030 remain unimplemented algorithmic extensions.
+The recorded revision predates the GB18030-2000 encoder. Stateful encodings remain outside this evidence.
 See [scope](01-upstream-and-scope.md) for the complete exclusions.
 
 Mooncakes publication remains with the maintainer. No publication, account

@@ -422,7 +422,8 @@ fn validate_manifest(manifest : Manifest) -> Unit raise {
   for mount in manifest.context.mounts {
     require(
       mount.case_policy == "sensitive" ||
-      mount.case_policy == "ascii-insensitive",
+      mount.case_policy == "ascii-insensitive" ||
+      mount.case_policy == "windows-insensitive",
       "unknown explicit mount case policy",
     )
     require(

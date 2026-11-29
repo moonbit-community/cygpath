@@ -4,9 +4,16 @@ This handbook describes the implemented contracts, package boundaries, upstream
 references, validation evidence, and remaining delivery work. Its baseline is
 2026-09-28. The reusable library and root executable are implemented; P3 is
 complete for the explicit-context portable matrix frozen in
-[`p3-scope.json`](../testdata/oracle/p3-scope.json).
+[September scope](https://github.com/moonbit-community/cygpath/blob/b32dd7448658bc251b216ba93a5c120ef54fdbc9/testdata/oracle/p3-scope.json).
 
 ## Verified status
+
+The current executable target is `moonx` linear-memory Wasm. The
+[November Wasm results](09-remote-validation.md#november-wasm-validation)
+cover the packaged CLI, its public library and comparisons with installed
+Cygwin and MSYS2. Local acceptance commands are in [chapter 08](08-development-and-release.md).
+
+### September portable matrix
 
 Code revision **`b32dd7448658bc251b216ba93a5c120ef54fdbc9`** passed
 [Check](https://github.com/moonbit-community/cygpath/actions/runs/36385821361)
@@ -61,8 +68,8 @@ contract, fixtures, and evidence together.
 1. Implement product logic in MoonBit. Root `main.mbt` is the direct executable
    entry, with `moonx ZSeanYves/cygpath -h` or `-u` as the intended published
    command. The public library remains in `lib/`.
-2. Share conversion and encoding between Wasm and Native. Do not introduce a
-   system-cygpath proxy, project C/C++ FFI, or backend-specific path rules.
+2. Target linear-memory Wasm for the `moonx` executable. The CLI uses the
+   portable conversion library and MoonBit toolchain I/O.
 3. Select Cygwin/MSYS2 explicitly and preserve their observed differences,
    including mount ordering. Do not guess host profiles, roots, or cwd.
 4. Keep immutable Context separate from mutable CLI record options and host
@@ -87,5 +94,5 @@ fixtures. The workflows retain process and official-oracle evidence separately.
 
 The original P0 template cleanup and design-only state are historical. Empty
 package checks from that stage are not implementation evidence. Module version
-`0.1.0` is candidate metadata; the maintainer still owns publication and the
-subsequent registry retrieval check.
+`0.1.2` identifies the installation-aware candidate. The maintainer owns
+publication and the subsequent registry retrieval check.

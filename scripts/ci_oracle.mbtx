@@ -8,7 +8,8 @@ import {
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
   "moonbitlang/core/string",
-  "moonbitlang/x@0.5.8/crypto",
+  "moonbitlang/x@0.5.9/crypto",
+  "moonbitlang/x@0.5.9/fs" @metadata,
 }
 ----
 
@@ -217,6 +218,7 @@ async fn probe(
   cwd : String,
   environment : Map[String, String],
   deadline~ : Int32 = 30000,
+  pipes~ : Bool = false,
 ) -> Probe {
   println("ci_oracle: starting " + name)
   let stdout_path = "observations/" + name + ".stdout.bin"
@@ -228,6 +230,27 @@ async fn probe(
   let mut reason : String? = None
   try {
     code = @async.with_timeout_opt(deadline, () => {
+      if pipes {
+        let (code, stdout, stderr) = @process.collect_output(
+          program,
+          argv,
+          cwd~,
+          extra_env=environment,
+          inherit_env=false,
+          stdin=@process.redirect_from_file(output + "/empty.bin"),
+        )
+        @fs.write_file(
+          output + "/" + stdout_path,
+          stdout.binary(),
+          create_mode=CreateNew,
+        )
+        @fs.write_file(
+          output + "/" + stderr_path,
+          stderr.binary(),
+          create_mode=CreateNew,
+        )
+        return code
+      }
       @process.run(
         program,
         argv,
@@ -335,8 +358,13 @@ fn mounted_context(raw : String, prefix : String) -> Array[Json] {
         let posix = trimmed(tail[0].to_owned())
         let windows = path_text(trimmed(sides[0].to_owned()))
         let ordinary = posix.has_prefix("/") &&
-          posix != "/dev" &&
-          !posix.has_prefix("/dev/") &&
+          (
+            !posix.has_prefix("/dev/") ||
+            posix == "/dev/shm" ||
+            posix.has_prefix("/dev/shm/") ||
+            posix == "/dev/mqueue" ||
+            posix.has_prefix("/dev/mqueue/")
+          ) &&
           posix != "/proc" &&
           !posix.has_prefix("/proc/") &&
           !drive_mount(posix, prefix)
@@ -348,7 +376,7 @@ fn mounted_context(raw : String, prefix : String) -> Array[Json] {
             "posix": posix,
             "windows": windows,
             "case_policy": if tail[1].contains("posix=0") {
-              "ascii-insensitive"
+              "windows-insensitive"
             } else {
               "sensitive"
             },
@@ -537,7 +565,7 @@ async fn validate_run(
           if domain == "malformed-utf8" {
             gate_status = "input-domain-boundary"
             reason = Some(
-              "malformed UTF-8 is outside upstream defined conversion; raw oracle observation retained and strict project rejection verified independently",
+              "Unix-output wide conversion has no defined result for this record; raw oracle observation retained and project rejection verified independently",
             )
           } else {
             gate_status = "capability-boundary"
@@ -594,8 +622,8 @@ async fn validate_run(
 fn parse_options(args : ArrayView[String]) -> Map[String, String] raise {
   let options : Map[String, String] = Map([])
   let valid = [
-    "--profile", "--root", "--wasm", "--native", "--moon", "--moonrun", "--out",
-    "--source-revision", "--context-variant",
+    "--profile", "--root", "--wasm", "--moon", "--moonrun", "--out", "--source-revision",
+    "--context-variant",
   ]
   for index = 0; index < args.length(); {
     let name = args[index]
@@ -607,7 +635,7 @@ fn parse_options(args : ArrayView[String]) -> Map[String, String] raise {
     options[name] = args[index + 1]
     continue index + 2
   }
-  for name in valid[:7] {
+  for name in valid[:6] {
     require(options.contains(name), "required option absent: " + name)
   }
   options
@@ -671,14 +699,14 @@ async fn audit_scope(
         result.suite == suite && result.case_id == case_id
       })
       let identities : Map[String, Bool] = Map([])
-      let verified = matching.length() == 4 &&
+      let verified = matching.length() == 2 &&
         matching.all(result => {
           let key = result.mode + "/" + result.backend
           let unique = !identities.contains(key)
           identities[key] = true
           unique &&
           ["collect", "replay"].contains(result.mode) &&
-          ["wasm", "native"].contains(result.backend) &&
+          result.backend == "wasm" &&
           result.validation_domain == domain &&
           (if domain == "supported" {
             result.gate_status == "pass"
@@ -718,7 +746,7 @@ async fn audit_scope(
     "profile": profile,
     "context_variant": variant,
     "planned_cases": planned_cases,
-    "planned_comparisons": planned_cases * 4,
+    "planned_comparisons": planned_cases * 2,
     "out_of_variant_rows": @json.to_json(excluded),
     "scope_sha256": digest(bytes),
     "complete": complete,
@@ -729,11 +757,2297 @@ async fn audit_scope(
 }
 
 ///|
+async fn check_dos_names(
+  output : String,
+  profile : String,
+  bin : String,
+  root : String,
+  wasm : String,
+  moonrun : String,
+  environment : Map[String, String],
+  compare : (Bool, String) -> Unit,
+) -> Unit {
+  let dir = root + "/name-probe"
+  @fs.mkdir(dir + "/SUBDIR", recursive=true)
+  for
+    name in [
+      "README.TXT", "lower.txt", "SUBDIR/FILE.TXT", "A long primary name.txt",
+    ] {
+    @fs.write_file(dir + "/" + name, b"test", create_mode=CreateNew)
+  }
+  let installed = environment.copy()
+  installed["CYGPATH_ROOT"] = root
+  async fn check(
+    label : String,
+    args : Array[String],
+    expected : String,
+  ) -> Unit {
+    let name = "dos-" + label
+    let oracle = probe(
+      output,
+      name + "-oracle",
+      bin + "/cygpath.exe",
+      args,
+      dir,
+      environment,
+    )
+    let port = probe(
+      output,
+      name + "-wasm",
+      moonrun,
+      [wasm, "--", "--profile", profile, ..args],
+      dir,
+      installed,
+    )
+    compare(
+      oracle.status == "completed" &&
+      oracle.exit_code == Some(0) &&
+      oracle.stderr_length == 0 &&
+      oracle.stdout_sha256 == digest(@utf8.encode(expected)) &&
+      port.status == "completed" &&
+      port.exit_code == oracle.exit_code &&
+      port.stdout_sha256 == oracle.stdout_sha256 &&
+      port.stderr_sha256 == oracle.stderr_sha256,
+      "DOS " + label + " differs in " + profile,
+    )
+  }
+  let args = [
+    "-d", "README.TXT", "readme.txt", "ReAdMe.TxT", "lower.txt", "LOWER.TXT", "subdir/File.txt",
+  ]
+  let expected = "README.TXT\nreadme.txt\nReAdMe.TxT\nlower.txt\nLOWER.TXT\nsubdir\\File.txt\n"
+  check("original", args, expected)
+  // An assigned alias on an 8.3 primary name distinguishes lexical copies
+  // from implementations that always return the alternate directory field.
+  let fsutil = locate_tool("fsutil.exe")
+  for
+    (primary, short) in [
+      ("README.TXT", "RALT.TXT"),
+      ("SUBDIR", "DALT"),
+      ("A long primary name.txt", "LALT.TXT"),
+    ] {
+    ignore(
+      successful_text(
+        output,
+        probe(
+          output,
+          "dos-set-" + short,
+          fsutil,
+          ["file", "setshortname", dir + "/" + primary, short],
+          dir,
+          environment,
+        ),
+      ),
+    )
+    require(
+      @fs.exists(dir + "/" + short),
+      "assigned DOS fixture name is missing: " + short,
+    )
+  }
+  // Give each primary name a distinct, known alternate name. This makes
+  // copying the operand distinguishable from querying the directory entry.
+  let names = [
+    "A B.txt", "A  B.txt", "Ab .txt", "A.B C", "A+B.txt", "École.txt", "Ωmega.txt",
+    "Жук.txt", "日本.txt", "A😀b.txt", "ABCD中EFG.txt", "A~B.txt", ".Guide",
+  ]
+  for i, name in names {
+    @fs.write_file(dir + "/" + name, b"sample", create_mode=CreateNew)
+    let short = "P" + i.to_string() + ".ALT"
+    ignore(
+      successful_text(
+        output,
+        probe(
+          output,
+          "dos-shape-set-" + i.to_string(),
+          fsutil,
+          ["file", "setshortname", dir + "/" + name, short],
+          dir,
+          environment,
+        ),
+      ),
+    )
+  }
+  let operands = names.map(n => n.to_lower())
+  let expanded = names.copy()
+  expanded[expanded.length() - 1] = ".guide"
+  check("shape-long", ["-wl", ..operands], expanded.join("\n") + "\n")
+  let assigned = names.mapi((i, _) => "p" + i.to_string() + ".aLt")
+  check("shape-supplied-short", ["-ws", ..assigned], assigned.join("\n") + "\n")
+  check("shape-supplied-long", ["-wl", ..assigned], names.join("\n") + "\n")
+  let shapes = [
+    "ABCDEFGHI", "ABCDEFGHIJKL", "ABCDEFGHIJKLM", "ABCDEFGHI.A", "ABCDEFGH.ABC",
+    "AB.ABCD", ".Ab", ".AbC", "A.B.C", "Ab.C.Dd", "A..B", "A😀bcdef", "A😀bcdefg",
+    "A😀b.cd😀", "Ab.😀c", "éCOLE2.txt", "ωMEGA2.txt", "A[2].txt", "A=B.txt",
+    "A;C.txt",
+  ]
+  for n in shapes {
+    @fs.write_file(dir + "/" + n, b"shape", create_mode=CreateNew)
+  }
+  let query = shapes.map(s => s.to_lower())
+  let lookup_expected = [
+    "abcdefghi", "abcdefghijkl", "abcdefghijklm", "abcdefghi.a", "ABCDEFGH.ABC",
+    "ab.abcd", ".ab", ".abc", "a.b.c", "ab.c.dd", "a..b", "A😀bcdef", "a😀bcdefg",
+    "a😀b.cd😀", "Ab.😀c", "éCOLE2.txt", "ωMEGA2.txt", "A[2].txt", "A=B.txt",
+    "A;C.txt",
+  ]
+  check("shape-boundary", ["-wl", ..query], lookup_expected.join("\n") + "\n")
+  @fs.mkdir(dir + "/D +中")
+  @fs.write_file(dir + "/D +中/A+B.txt", b"child", create_mode=CreateNew)
+  @fs.symlink(
+    dir + "/R+éF.lnk",
+    target=dir + "/A long primary name.txt",
+    force_symlink=true,
+  )
+  check(
+    "shape-links",
+    ["-ml", "r+éf.LNK", "d +中/a+b.txt"],
+    "R+éF.lnk\nD +中/A+B.txt\n",
+  )
+  let link = dir + "/R+éF.lnk"
+  let dotted = "\\\\?\\" + link.replace_all(old="/", new="\\") + "."
+  @fs.write_file(dotted, b"distinct regular sibling", create_mode=CreateNew)
+  let source = dir + "/A long primary name.txt"
+  let hard = dir + "/second.txt"
+  let volume = @json.parse(
+    successful_text(
+      output,
+      probe(
+        output,
+        "identity-volume",
+        locate_tool("pwsh.exe"),
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          (
+            #|$ErrorActionPreference = 'Stop'
+            #|$file = Get-Item -LiteralPath 'A long primary name.txt'
+            #|$vol = Get-Volume -FilePath $file.FullName
+            #|[pscustomobject]@{ filesystem=$vol.FileSystemType.ToString(); volume=$vol.UniqueId; file=$file.FullName } | ConvertTo-Json -Compress
+          ),
+        ],
+        dir,
+        environment,
+      ),
+    ),
+  )
+  require(
+    text_field(volume, "filesystem") == "NTFS",
+    "identity fixture requires NTFS",
+  )
+  ignore(
+    successful_text(
+      output,
+      probe(
+        output,
+        "identity-hardlink",
+        fsutil,
+        ["hardlink", "create", hard, source],
+        dir,
+        environment,
+      ),
+    ),
+  )
+  guard @metadata.identity(source) is Some(id) &&
+    @metadata.identity(link, follow_symlink=false) is Some(link_id) else {
+    fail("NTFS fixture did not supply file and link identities")
+  }
+  let file = @metadata.open(hard, mode=ReadOnly)
+  defer file.close()
+  let missing_error = try {
+    ignore(@metadata.identity(dir + "/absent-id"))
+    false
+  } catch {
+    @metadata.IOError(_) => true
+  }
+  let identity_checks : Map[String, Bool] = {
+    "hardlink_equals_file": @metadata.identity(hard) == Some(id),
+    "open_hardlink_equals_file": file.identity() == Some(id),
+    "followed_link_equals_file": @metadata.identity(link) == Some(id),
+    "unfollowed_link_differs": link_id != id,
+    "other_file_differs": @metadata.identity(dir + "/README.TXT") is Some(other) &&
+    other != id,
+    "missing_raises_ioerror": missing_error,
+  }
+  save_json(output + "/ntfs-identity.json", {
+    "volume": volume,
+    "source": source,
+    "hardlink": hard,
+    "symlink": link,
+    "checks": @json.to_json(identity_checks),
+  })
+  for name, passed in identity_checks {
+    require(passed, "NTFS identity check failed: " + name)
+  }
+  check("identity-link-unicode", ["-wl", "r+Éf.LNK"], "R+éF.lnk\n")
+  ignore(
+    successful_text(
+      output,
+      probe(
+        output,
+        "identity-set-link-alias",
+        locate_tool("pwsh.exe"),
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          (
+            #|$ErrorActionPreference = 'Stop'
+            #|Add-Type -Name LinkAlias -Namespace Oracle -MemberDefinition @'
+            #|[DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+            #|public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+            #|[DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+            #|public static extern bool SetFileShortNameW(Microsoft.Win32.SafeHandles.SafeFileHandle file, string name);
+            #|'@
+            #|$path = (Get-Item -LiteralPath 'R+éF.lnk').FullName
+            #|# DELETE access, OPEN_EXISTING, BACKUP_SEMANTICS | OPEN_REPARSE_POINT
+            #|$file = [Oracle.LinkAlias]::CreateFileW($path, 0x10000, 7, [IntPtr]::Zero, 3, 0x02200000, [IntPtr]::Zero)
+            #|try {
+            #|  if ($file.IsInvalid -or ![Oracle.LinkAlias]::SetFileShortNameW($file, 'IDLINK.ALT')) {
+            #|    throw [ComponentModel.Win32Exception]::new([Runtime.InteropServices.Marshal]::GetLastWin32Error())
+            #|  }
+            #|} finally { $file.Dispose() }
+          ),
+        ],
+        dir,
+        environment,
+      ),
+    ),
+  )
+  require(
+    @metadata.identity(dir + "/IDLINK.ALT", follow_symlink=false) ==
+    Some(link_id),
+    "assigned alias must name the reparse point itself",
+  )
+  check("identity-link-alias", ["-wl", "idlink.alt"], "R+éF.lnk\n")
+  let neighbor = dir + "/unrelated.lnk"
+  let temporary_target = dir + "/unrelated-target"
+  @fs.write_file(temporary_target, b"neighbor", create_mode=CreateNew)
+  @fs.symlink(neighbor, target=temporary_target, force_symlink=true)
+  @fs.remove(temporary_target)
+  require(
+    @fs.kind(neighbor, follow_symlink=false) is SymLink &&
+    !@fs.exists(temporary_target),
+    "dangling sibling fixture must retain its own NTFS entry",
+  )
+  check(
+    "identity-link-dangling-sibling",
+    ["-wl", "r+Éf.LNK", "idlink.alt"],
+    "R+éF.lnk\nR+éF.lnk\n",
+  )
+  @fs.write_file(dir + "/Ab", b"plain", create_mode=CreateNew)
+  check(
+    "shape-trailing",
+    ["-wl", "ab.", "ab..", "readme.txt.", "ab   "],
+    "Ab\nab..\nreadme.txt.\nAb\n",
+  )
+  check("explicit", args, expected)
+  check(
+    "alias-list",
+    ["-msp", "RaLt.TxT:dalt/File.txt:lalt.txt"],
+    "RaLt.TxT;dalt/File.txt;lalt.txt\n",
+  )
+  let absolute = successful_text(
+    output,
+    probe(
+      output,
+      "dos-fixture-directory",
+      bin + "/cygpath.exe",
+      ["-ws", dir],
+      dir,
+      environment,
+    ),
+  )
+  let filename = absolute + "\\rEaDmE.TxT"
+  check("absolute", ["-ws", filename], filename + "\n")
+  let unc = "//localhost/" +
+    filename[:1].to_owned() +
+    "$" +
+    path_text(filename[2:].to_owned())
+  if @fs.exists(unc) {
+    check("unc", ["-ms", unc], unc + "\n")
+  }
+}
+
+///|
+async fn check_mount_owners(
+  output : String,
+  profile : String,
+  bin : String,
+  wasm : String,
+  moonrun : String,
+  cwd : String,
+  environment : Map[String, String],
+  compare : (Bool, String) -> Unit,
+) -> Unit {
+  let tmp = @fs.tmpdir(prefix="cygpath-owners-")
+  defer @fs.rmdir(tmp, recursive=true)
+  let base = path_text(@fs.realpath(tmp))
+  let root = base + "/install"
+  let user_dir = base + "/long-user-path"
+  let sys_dir = base + "/s"
+  let (runtime_bin, dll) = if profile == "cygwin" {
+    (root + "/bin", "cygwin1.dll")
+  } else {
+    (root + "/usr/bin", "msys-2.0.dll")
+  }
+  for
+    dir in [
+      runtime_bin,
+      root + "/etc",
+      user_dir + "/child",
+      sys_dir + "/child",
+      base + "/normalized",
+    ] {
+    @fs.mkdir(dir, recursive=true)
+  }
+  for file in [dll, "cygpath.exe"] {
+    @fs.write_file(
+      runtime_bin + "/" + file,
+      @fs.read_file(bin + "/" + file),
+      create_mode=CreateNew,
+    )
+  }
+  for dir in [user_dir, sys_dir] {
+    @fs.write_file(dir + "/child/file", b"sample", create_mode=CreateNew)
+  }
+  @fs.write_file(base + "/normalized/leaf", b"sample", create_mode=CreateNew)
+  let escaped = base.replace_all(old=" ", new="\\040")
+  let fstab = user_dir.replace_all(old=" ", new="\\040") +
+    " /dual ntfs user,text\n" +
+    sys_dir.replace_all(old=" ", new="\\040") +
+    " /dual ntfs binary,posix=0\n" +
+    "/dual/child /copied none bind\n" +
+    escaped +
+    "/physical-alias /cygdrive/c/owner-probe ntfs text\n" +
+    "relative /invalid ntfs binary\n" +
+    escaped +
+    "/normalized /etc/fstab/../skipped-file ntfs binary\n" +
+    escaped +
+    "/normalized /missing/../skipped-missing ntfs binary\n" +
+    escaped +
+    "/ghost/../normalized /etc/../picked ntfs binary\n"
+  @fs.write_file(root + "/etc/fstab", fstab)
+  @fs.write_file(output + "/mount-owners.fstab", fstab)
+  let records = root + "/etc/records"
+  @fs.write_file(
+    records,
+    "-m /dual/file\n-m /DUAL/file\n-u " +
+    user_dir +
+    "/file\n-u " +
+    sys_dir +
+    "/file\n-m /copied/file\n-M /copied/file\n-m /cygdrive/c/owner-probe/file\n-u " +
+    base +
+    "/physical-alias/file\n-m /picked/leaf\n-m /skipped-file/leaf\n-m /skipped-missing/leaf\n-u " +
+    base +
+    "/normalized/leaf\n",
+  )
+  let (winner, mode) = if profile == "cygwin" {
+    (user_dir, "text")
+  } else {
+    (sys_dir, "binary")
+  }
+  let expected = [
+      winner + "/file",
+      sys_dir + "/file",
+      "/dual/file",
+      "/dual/file",
+      winner + "/child/file",
+      "/copied/file: " + mode,
+      "C:/owner-probe/file",
+      "/cygdrive/c/owner-probe/file",
+      base + "/normalized/leaf",
+      root + "/skipped-file/leaf",
+      root + "/skipped-missing/leaf",
+      "/picked/leaf",
+    ].join("\n") +
+    "\n"
+  let installed = environment.copy()
+  installed["CYGPATH_ROOT"] = root
+  let reference = probe(
+    output,
+    "mount-owners-oracle",
+    runtime_bin + "/cygpath.exe",
+    ["-of", records],
+    cwd,
+    environment,
+  )
+  let project = probe(
+    output,
+    "mount-owners-wasm",
+    moonrun,
+    [wasm, "--", "--profile", profile, "-of", records],
+    cwd,
+    installed,
+  )
+  compare(
+    reference.status == "completed" &&
+    reference.exit_code == Some(0) &&
+    reference.stderr_length == 0 &&
+    reference.stdout_sha256 == digest(@utf8.encode(expected)) &&
+    project.status == "completed" &&
+    project.exit_code == reference.exit_code &&
+    project.stdout_sha256 == reference.stdout_sha256 &&
+    project.stderr_sha256 == reference.stderr_sha256,
+    "isolated fstab conversion differs in " + profile,
+  )
+  check_dos_names(
+    output, profile, runtime_bin, root, wasm, moonrun, environment, compare,
+  )
+  let target = base + "/text-origin"
+  @fs.mkdir(target + "/sub", recursive=true)
+  @fs.write_file(target + "/records", b"C:/through-target\n")
+  @fs.write_file(target + "/sub/file", b"file")
+  @fs.write_file(root + "/remapped", b"C:/through-link-mount\n")
+  @fs.symlink(root + "/bridge", target~)
+  @fs.symlink(target + "/leaf-link", target=target + "/sub/file")
+  let lookup_table = escaped +
+    "/text-origin /text ntfs text\n" +
+    root.replace_all(old=" ", new="\\040") +
+    "/remapped /bridge/records ntfs binary\n"
+  @fs.write_file(root + "/etc/fstab", lookup_table)
+  @fs.write_file(output + "/link-lookup.fstab", lookup_table)
+  let junction_setup = probe(
+    output,
+    "junction-setup",
+    locate_tool("pwsh.exe"),
+    [
+      "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; $j = New-Item -ItemType Junction -Path 'junction' -Target (Get-Item -LiteralPath '../text-origin').FullName; $j.LinkType",
+    ],
+    root,
+    environment,
+  )
+  require(
+    successful_text(output, junction_setup) == "Junction",
+    "directory junction fixture unavailable",
+  )
+  @fs.write_file(target + "/sub/tool.exe", b"tool")
+  let rooted_file = target[2:].to_owned().replace_all(old="/", new="\\") +
+    "\\sub\\file"
+  let drive_relative = target[:2].to_owned() + rooted_file[1:].to_owned()
+  @fs.write_file(target + "/sub/records.exe", b"C:/from-record\n")
+  let colon_input = target[:1].to_owned() + ":records"
+  @fs.write_file(
+    target + "/" + target[:1].to_owned() + "\uF03Arecords",
+    b"C:/colon-input\n",
+  )
+  let drive_record = drive_relative[:drive_relative.length() - 4].to_owned() +
+    "records"
+  let existing = target + "/sub/file"
+  let absent = target + "/sub/missing"
+  let backslashes = existing.replace_all(old="/", new="\\")
+  let invalid = existing + "/child"
+  let drive_link_names = [
+    root + "/bridge/sub/file",
+    root + "/bridge/missing",
+    target + "/leaf-link",
+  ]
+  let lookup_cases : Array[(String, Array[String], String, String)] = [
+    (
+      "cwd-file-drive",
+      ["-Uuf", drive_record],
+      "/proc/cygdrive/c/from-record\n",
+      "",
+    ),
+    (
+      "cwd-file-colon",
+      ["-Uuf", colon_input],
+      "/proc/cygdrive/c/colon-input\n",
+      "",
+    ),
+    (
+      "cwd-file-suffix",
+      ["-Uuf", "sub\\records"],
+      "/proc/cygdrive/c/from-record\n",
+      "",
+    ),
+    (
+      "cwd-mode",
+      [
+        "-M", "sub\\file", ".\\sub\\missing", "sub\\file\\child", rooted_file, drive_relative,
+        "sub\\file\\.",
+      ],
+      ["sub\\file", ".\\sub\\missing", rooted_file, drive_relative]
+      .map(name => name + ": binary\n")
+      .join(""),
+      "cygpath: file 'sub\\file\\child' - Not a directory\ncygpath: file 'sub\\file\\.' - Not a directory\n",
+    ),
+    (
+      "cwd-output",
+      [
+        "-am", "sub\\file", ".\\sub\\missing", "sub\\tool", rooted_file, drive_relative,
+      ],
+      [existing, absent, target + "/sub/tool.exe", existing, existing].join(
+        "\n",
+      ) +
+      "\n",
+      "",
+    ),
+    (
+      "cwd-list",
+      ["-amp", "sub\\file:sub\\tool"],
+      existing + ";" + target + "/sub/tool.exe\n",
+      "",
+    ),
+    (
+      "junction-mode",
+      [
+        "-M", "/junction", "/junction/sub/file", "/junction/absent", "/junction/sub/file/child",
+        "/junction/sub/../records",
+      ],
+      "/junction: text\n/junction/sub/file: text\n/junction/absent: text\n/junction/sub/../records: text\n",
+      "cygpath: file '/junction/sub/file/child' - Not a directory\n",
+    ),
+    (
+      "junction-path",
+      [
+        "-m", "/junction", "/junction/sub/file", "/junction/sub/tool", "/junction/sub/../records",
+        "/junction/",
+      ],
+      [
+        root + "/junction",
+        root + "/junction/sub/file",
+        root + "/junction/sub/tool.exe",
+        target + "/records",
+        target + "/",
+      ].join("\n") +
+      "\n",
+      "",
+    ),
+    (
+      "junction-file",
+      ["-uf", "/junction/sub/../records"],
+      "/cygdrive/c/through-target\n",
+      "",
+    ),
+    (
+      "mode",
+      [
+        "-M", "/bridge", "/bridge/sub", "/bridge/sub/file", "/bridge/sub/missing",
+        "/bridge/missing", "/bridge/leaf-link", "/bridge/sub/file/child", "/bridge/sub/../records",
+        "/bridge/missing/../records",
+      ],
+      "/bridge: text\n/bridge/sub: text\n/bridge/sub/file: text\n/bridge/sub/missing: text\n/bridge/missing: text\n/bridge/leaf-link: text\n/bridge/sub/../records: text\n",
+      "cygpath: file '/bridge/sub/file/child' - Not a directory\ncygpath: file '/bridge/missing/../records' - No such file or directory\n",
+    ),
+    (
+      "path",
+      [
+        "-m", "/bridge/sub/../records", "/bridge/sub/../../gone", "/bridge/../gone",
+      ],
+      target + "/records\n" + root + "/gone\n" + root + "/gone\n",
+      "",
+    ),
+    (
+      "input",
+      ["-uf", "/bridge/sub/../records"],
+      "/cygdrive/c/through-target\n",
+      "",
+    ),
+    (
+      "drive",
+      ["-M", backslashes, absent, invalid, target],
+      backslashes + ": binary\n" + absent + ": binary\n" + target + ": binary\n",
+      "cygpath: file '" + invalid + "' - Not a directory\n",
+    ),
+    (
+      "drive-link",
+      ["-M", ..drive_link_names],
+      drive_link_names.map(name => name + ": text\n").join(""),
+      "",
+    ),
+  ]
+  for (label, args, stdout, stderr) in lookup_cases {
+    let here = if label.has_prefix("cwd-") { target } else { root }
+    let tag = "link-lookup-" + label
+    let oracle = probe(
+      output,
+      tag + "-oracle",
+      runtime_bin + "/cygpath.exe",
+      args,
+      here,
+      environment,
+    )
+    compare(
+      oracle.status == "completed" &&
+      oracle.exit_code == Some(0) &&
+      oracle.stdout_sha256 == digest(@utf8.encode(stdout)) &&
+      oracle.stderr_sha256 == digest(@utf8.encode(stderr)),
+      "unexpected " + profile + " " + tag,
+    )
+    let runs = [("installed", installed)]
+    if label == "drive" || label.has_prefix("cwd-") {
+      runs.push(("implicit", environment))
+    }
+    for (selection, vars) in runs {
+      let port = probe(
+        output,
+        tag + "-" + selection,
+        moonrun,
+        [wasm, "--", "--profile", profile, ..args],
+        here,
+        vars,
+      )
+      compare(
+        port.status == "completed" &&
+        port.exit_code == oracle.exit_code &&
+        port.stdout_sha256 == oracle.stdout_sha256 &&
+        port.stderr_sha256 == oracle.stderr_sha256,
+        tag + " differs in " + profile + " " + selection,
+      )
+    }
+  }
+  let boundary = probe(
+    output,
+    "link-lookup-drive-link-implicit",
+    moonrun,
+    [wasm, "--", "--profile", profile, "-M", ..drive_link_names],
+    root,
+    environment,
+  )
+  require(
+    boundary.status == "completed" &&
+    boundary.exit_code == Some(1) &&
+    boundary.stdout_length == 0 &&
+    boundary.stderr_sha256 ==
+    digest(
+      b"cygpath: installation context: -M requires a selected Cygwin installation for a link target\n",
+    ),
+    "missing mount context for a native link in " + profile,
+  )
+  async fn compare_installed(
+    tag : String,
+    args : Array[String],
+    here : String,
+    status : (Int32, Bytes?),
+    expected : Bytes?,
+  ) -> Unit {
+    let oracle = probe(
+      output,
+      tag + "-oracle",
+      runtime_bin + "/cygpath.exe",
+      args,
+      here,
+      environment,
+    )
+    let port = probe(
+      output,
+      tag + "-installed",
+      moonrun,
+      [wasm, "--", "--profile", profile, ..args],
+      here,
+      installed,
+    )
+    compare(
+      oracle.status == "completed" &&
+      oracle.exit_code == Some(status.0) &&
+      (expected is Some(_) || oracle.stdout_length > 0) &&
+      (match status.1 {
+        Some(bytes) => oracle.stderr_sha256 == digest(bytes)
+        None => oracle.stderr_length > 0
+      }) &&
+      port.status == "completed" &&
+      port.exit_code == oracle.exit_code &&
+      port.stdout_sha256 == oracle.stdout_sha256 &&
+      port.stderr_sha256 == oracle.stderr_sha256,
+      tag + " differs in " + profile,
+    )
+    if expected is Some(bytes) {
+      compare(
+        oracle.stdout_sha256 == digest(bytes),
+        "unexpected official bytes for " + tag + " in " + profile,
+      )
+    }
+  }
+  async fn compare_file(
+    tag : String,
+    here : String,
+    name : String,
+    code : Int32,
+    stderr : Bytes,
+    stdout : Bytes,
+  ) -> Unit {
+    let args = ["-uf", name]
+    compare_installed(tag, args, here, (code, Some(stderr)), Some(stdout))
+    let port = probe(
+      output,
+      tag + "-implicit",
+      moonrun,
+      [wasm, "--", "--profile", profile, ..args],
+      here,
+      environment,
+    )
+    compare(
+      port.status == "completed" &&
+      port.exit_code == Some(code) &&
+      port.stdout_sha256 == digest(stdout) &&
+      port.stderr_sha256 == digest(stderr),
+      tag + " differs without an installation in " + profile,
+    )
+  }
+  let reader_dir = root + "/parent-input"
+  @fs.mkdir(reader_dir + "/dir/sub", recursive=true)
+  let local_record = b"from-cwd\n"
+  @fs.write_file(reader_dir + "/names", local_record)
+  @fs.write_file(reader_dir + "/file", b"not a directory")
+  @fs.write_file(target + "/names", b"from-link-parent\n")
+  @fs.write_file(root + "/mounted-names", b"from-mount\n")
+  @fs.symlink(reader_dir + "/link", target=target + "/sub", force_symlink=true)
+  let too_wide = "é".repeat(128)
+  @fs.mkdir(reader_dir + "/" + too_wide)
+  let missing = b"cygpath: No such file or directory\n"
+  let not_dir = b"cygpath: Not a directory\n"
+  for
+    (tag, name, diagnostic) in [
+      ("directory", "dir/./../names", b""),
+      ("two-parents", "dir/sub/../../names", b""),
+      ("missing", "absent/../names", missing),
+      ("file", "file/../names", not_dir),
+      ("inner-missing", "dir/absent/../../names", missing),
+      ("wide", too_wide + "/../names", not_dir),
+      ("windows", "absent\\..\\names", b""),
+      ("mixed-early", "absent\\../names", b""),
+      ("mixed-late", "absent/../dir\\..\\names", missing),
+      ("mixed-file", "file/../dir\\..\\names", not_dir),
+      ("mixed-adjacent", "absent/..\\names", b""),
+      ("mixed-restart", "dir/../absent\\..\\names", b""),
+      ("drive", reader_dir + "/absent/../dir\\..\\names", b""),
+      (
+        "absolute-mixed-file",
+        "/proc/cygdrive/" +
+        reader_dir[:1].to_owned().to_lower() +
+        reader_dir[2:].to_owned() +
+        "/file/../dir\\..\\names",
+        not_dir,
+      ),
+    ] {
+    compare_file(
+      "file-parent-" + tag,
+      reader_dir,
+      name,
+      if diagnostic.is_empty() {
+        0
+      } else {
+        1
+      },
+      diagnostic,
+      if diagnostic.is_empty() {
+        local_record
+      } else {
+        b""
+      },
+    )
+  }
+  let link_args = ["-uf", "link/../names"]
+  for
+    (label, table, result) in [
+      ("link", lookup_table, b"from-link-parent\n"),
+      (
+        "remount",
+        lookup_table +
+        root.replace_all(old=" ", new="\\040") +
+        "/mounted-names /text/names ntfs binary\n",
+        if profile == "cygwin" {
+          b"from-mount\n"
+        } else {
+          b"from-link-parent\n"
+        },
+      ),
+    ] {
+    @fs.write_file(root + "/etc/fstab", table)
+    compare_installed(
+      "file-parent-" + label,
+      link_args,
+      reader_dir,
+      (0, Some(b"")),
+      Some(result),
+    )
+  }
+  @fs.write_file(root + "/etc/fstab", lookup_table)
+  let local_link = probe(
+    output,
+    "file-parent-link-implicit",
+    moonrun,
+    [wasm, "--", "--profile", profile, ..link_args],
+    reader_dir,
+    environment,
+  )
+  require(
+    local_link.status == "completed" &&
+    local_link.exit_code == Some(1) &&
+    local_link.stdout_length == 0 &&
+    local_link.stderr_sha256 ==
+    digest(
+      b"cygpath: installation context: file input through a link before '..' requires a selected Cygwin installation\n",
+    ),
+    "local file input selected a parent without the link target's mount context",
+  )
+  let raw_cwd = target + "/byte-\uF0FF"
+  @fs.mkdir(raw_cwd + "/sub", recursive=true)
+  @fs.write_file(raw_cwd + "/sub/doc.exe", b"doc")
+  @fs.write_file(raw_cwd + "/records", b"cwd-file\n")
+  let overlay = base + "/cwd-overlay"
+  @fs.mkdir(overlay)
+  @fs.write_file(overlay + "/file.exe", b"overlay")
+  let overlay_table = lookup_table +
+    escaped +
+    "/cwd-overlay /text/sub ntfs binary\n"
+  let alias_table = escaped +
+    "/text-origin /collision ntfs user,text\n" +
+    escaped +
+    "/cwd-overlay /collision ntfs binary\n"
+  for
+    (label, table, here, args) in [
+      (
+        "ordinary",
+        lookup_table,
+        target,
+        ["-am", ".", "./", "./sub/file", "sub/tool", ".."],
+      ),
+      (
+        "overlay",
+        overlay_table,
+        target,
+        ["-am", ".", "./", "./sub/file", "sub/tool", ".."],
+      ),
+      ("alias-first", alias_table, target, ["-am", ".", "./file", ".."]),
+      ("alias-second", alias_table, overlay, ["-am", ".", "./file", ".."]),
+      (
+        "raw-mixed",
+        lookup_table,
+        raw_cwd,
+        ["-am", ".", "sub/doc", "sub/../records"],
+      ),
+      (
+        "raw-unix",
+        lookup_table,
+        raw_cwd,
+        ["-au", ".", "sub/doc", "../relative"],
+      ),
+      ("raw-file", lookup_table, raw_cwd, ["-uf", "records"]),
+      ("raw-mode", lookup_table, raw_cwd, ["-M", "sub/doc", "."]),
+      ("raw-absolute", lookup_table, raw_cwd, ["-m", "/text/sub/file"]),
+    ] {
+    @fs.write_file(root + "/etc/fstab", table)
+    compare_installed(
+      "link-lookup-posix-cwd-" + label,
+      args,
+      here,
+      (0, Some(b"")),
+      if label == "raw-unix" {
+        Some(b"/text/byte-\xff/\n/text/byte-\xff/sub/doc\n/text/relative\n")
+      } else {
+        None
+      },
+    )
+  }
+  let narrow_table = b" # note: caf\xe9\r\n" +
+    @utf8.encode(escaped) +
+    b"/text-origin/byte-\xff /point-\xfe ntfs posix=0,text\n" +
+    b"/point-\xfe/sub /bound none bind\nnone /drive-\xfd cygdrive binary\n" +
+    @utf8.encode(escaped) +
+    b"/cwd-overlay /after ntfs binary\n"
+  @fs.write_file(output + "/fstab-bytes.bin", narrow_table)
+  let narrow_records = root + "/etc/narrow-records"
+  @fs.write_file(
+    narrow_records, b"/POINT-\xfe/sub/doc\n/bound/doc\n/drive-\xfd/z/test\n/after/file\n",
+  )
+  let nul_table = @utf8.encode(escaped) +
+    b"/cwd-overlay /before ntfs binary\x00ignored\n" +
+    @utf8.encode(escaped) +
+    b"/text-origin /after ntfs binary\n"
+  let doc = raw_cwd + "/sub/doc.exe\n"
+  for
+    (name, table, args, expected) in [
+      (
+        "comment",
+        b"# caf\xe9\n" + @utf8.encode(lookup_table),
+        ["-m", "/text/sub/tool"],
+        @utf8.encode(target + "/sub/tool.exe\n"),
+      ),
+      (
+        "native",
+        narrow_table,
+        ["-u", raw_cwd + "/records"],
+        b"/point-\xfe/records\n",
+      ),
+      (
+        "case",
+        narrow_table,
+        ["-u", target + "/BYTE-\uF0FF/records"],
+        b"/point-\xfe/records\n",
+      ),
+      (
+        "operands",
+        narrow_table,
+        ["-mf", narrow_records],
+        @utf8.encode(doc + doc + "Z:/test\n" + overlay + "/file.exe\n"),
+      ),
+      ("drive", narrow_table, ["-u", "Z:/file"], b"/drive-\xfd/z/file\n"),
+      (
+        "nul",
+        nul_table,
+        ["-m", "/before/file", "/after/sub/tool"],
+        @utf8.encode(overlay + "/file.exe\n" + root + "/after/sub/tool\n"),
+      ),
+    ] {
+    @fs.write_file(root + "/etc/fstab", table)
+    compare_installed(
+      "fstab-bytes-" + name,
+      args,
+      root,
+      (0, Some(b"")),
+      Some(expected),
+    )
+  }
+  @fs.write_file(root + "/etc/fstab", lookup_table)
+  let link_cookie = b"!<symlink>/text/records\x00"
+  let shortcut_header = b"L\x00\x00\x00\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00F\x0c" +
+    Bytes::make(39, 0) +
+    b"\x01" +
+    Bytes::make(15, 0)
+  let shortcut_data = shortcut_header +
+    b"\x0d\x00/text/records\x0d\x00/text/records"
+  for
+    (name, data) in [
+      ("sys-file", link_cookie),
+      ("sys-copy", link_cookie),
+      ("sys-empty", b"!<symlink>\x00"),
+      ("sys-wide-empty", b"!<symlink>\xff\xfe\x00\x00"),
+      ("intx-empty", b"IntxLNK\x01\x00\x00"),
+      ("sys-long", b"!<symlink>" + Bytes::make(4096, 97) + b"\x00"),
+      ("shell-file.lnk", shortcut_data),
+      ("shell-copy.lnk", shortcut_data),
+    ] {
+    @fs.write_file(root + "/" + name, data)
+  }
+  let pwsh = locate_tool("pwsh.exe")
+  let attrs = probe(
+    output,
+    "cookie-attributes",
+    pwsh,
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      (
+        #|$ErrorActionPreference='Stop'
+        #|foreach ($n in 'sys-file','sys-empty','sys-wide-empty','intx-empty','sys-long') { [IO.File]::SetAttributes((Join-Path $pwd $n),[IO.FileAttributes]::System) }
+        #|[IO.File]::SetAttributes((Join-Path $pwd 'shell-file.lnk'),[IO.FileAttributes]::ReadOnly)
+        #|foreach ($n in 'sys-file','sys-copy','shell-file.lnk','shell-copy.lnk') { [Console]::WriteLine("$n $([IO.File]::GetAttributes((Join-Path $pwd $n)))") }
+      ),
+    ],
+    root,
+    environment,
+  )
+  ignore(successful_text(output, attrs))
+  defer @async.protect_from_cancel(() => {
+    let reset = probe(
+      output,
+      "cookie-reset-attributes",
+      pwsh,
+      [
+        "-NoProfile", "-NonInteractive", "-Command", "[IO.File]::SetAttributes((Join-Path $pwd 'shell-file.lnk'),[IO.FileAttributes]::Normal)",
+      ],
+      root,
+      environment,
+    )
+    ignore(successful_text(output, reset))
+  })
+  let regular = [
+    "sys-empty", "sys-wide-empty", "intx-empty", "sys-long", "shell-copy.lnk",
+  ]
+  compare_installed(
+    "cookie-regular-names",
+    ["-m", ..regular.map(name => "/" + name)],
+    root,
+    (0, Some(b"")),
+    Some(@utf8.encode(regular.map(name => root + "/" + name + "\n").join(""))),
+  )
+  compare_installed(
+    "cookie-regular-mode",
+    ["-M", ..regular.map(name => "/" + name)],
+    root,
+    (0, Some(b"")),
+    Some(@utf8.encode(regular.map(name => "/" + name + ": binary\n").join(""))),
+  )
+  compare_installed(
+    "cookie-empty-input",
+    ["-uf", "sys-empty"],
+    root,
+    (0, Some(b"")),
+    Some(b"!<symlink>\n"),
+  )
+  for
+    (label, args, stdout) in [
+      (
+        "mode",
+        ["-M", "/sys-file", "/sys-copy", "/shell-file", "/shell-copy.lnk"],
+        b"/sys-file: text\n/sys-copy: binary\n/shell-file: text\n/shell-copy.lnk: binary\n",
+      ),
+      ("read-sys", ["-uf", "sys-file"], b"/cygdrive/c/through-target\n"),
+      ("read-shell", ["-uf", "shell-file"], b"/cygdrive/c/through-target\n"),
+      ("read-copy", ["-uf", "sys-copy"], b"!<symlink>/text/records\n"),
+    ] {
+    let tag = "cookie-" + label
+    let oracle = probe(
+      output,
+      tag + "-oracle",
+      runtime_bin + "/cygpath.exe",
+      args,
+      root,
+      environment,
+    )
+    require(
+      oracle.status == "completed" &&
+      oracle.exit_code == Some(0) &&
+      oracle.stdout_sha256 == digest(stdout) &&
+      oracle.stderr_length == 0,
+      "unexpected official link attributes result in " + tag,
+    )
+    let runs = [("installed", installed)]
+    if label != "mode" {
+      runs.push(("implicit", environment))
+    }
+    for (selection, vars) in runs {
+      let port = probe(
+        output,
+        tag + "-" + selection,
+        moonrun,
+        [wasm, "--", "--profile", profile, ..args],
+        root,
+        vars,
+      )
+      let same = port.exit_code == oracle.exit_code &&
+        port.stdout_sha256 == oracle.stdout_sha256 &&
+        port.stderr_sha256 == oracle.stderr_sha256
+      let boundary = port.exit_code == Some(1) &&
+        port.stdout_length == 0 &&
+        @fs.read_file(output + "/" + port.stderr_path)
+        .text()
+        .contains("Cygwin link attributes unavailable")
+      require(
+        port.status == "completed" && (same || boundary),
+        "incorrect Cygwin link result in " + tag + " " + selection,
+      )
+    }
+  }
+  let dos_dir = base + "/dos-names"
+  @fs.mkdir(dos_dir)
+  @fs.write_file(dos_dir + "/records\uF02E", b"C:/encoded-leaf\n")
+  let dos_table = escaped +
+    "/dos-names /dos ntfs dos\n" +
+    escaped +
+    "/dos-names /plain ntfs binary\n/dos /inherited none bind\nnone /cygdrive cygdrive dos\n"
+  @fs.write_file(root + "/etc/fstab", dos_table)
+  @fs.write_file(output + "/dos-spellings.fstab", dos_table)
+  let width_records = root + "/etc/widths"
+  let raw_names : Array[Bytes] = []
+  let literal_names : Array[Bytes] = []
+  let punct_names : Array[Bytes] = []
+  let windows_names : Array[String] = []
+  let punct_windows : Array[String] = []
+  for width in [251, 252, 255, 256] {
+    // Both spellings reach one native entry, but have different narrow lengths.
+    let prefix = "é".repeat(100)
+    let tail = "a".repeat(width - 201)
+    let wide = prefix + "\uF0FF" + tail
+    let punct = prefix + "\uF03A" + tail
+    @fs.write_file(dos_dir + "/" + wide + ".exe", b"width-file\n")
+    @fs.write_file(dos_dir + "/" + punct + ".exe", b"punct-file\n")
+    raw_names.push(
+      b"/plain/" + @utf8.encode(prefix) + b"\xff" + @utf8.encode(tail),
+    )
+    literal_names.push(@utf8.encode("/plain/" + wide))
+    punct_names.push(@utf8.encode("/plain/" + prefix + ":" + tail))
+    windows_names.push(dos_dir + "/" + wide)
+    punct_windows.push(dos_dir + "/" + punct)
+  }
+  for
+    (name, body) in [
+      ("plain..exe", b"plain-dot\n"),
+      ("encoded\uF02E.exe", b"encoded-dot\n"),
+      ("both..exe", b"plain-winner\n"),
+      ("both\uF02E.exe", b"encoded-winner\n"),
+      ("space .exe", b"space-file\n"),
+    ] {
+    @fs.write_file(dos_dir + "/" + name, body)
+  }
+  fn widths(names : Array[String], narrow : Bool) -> Bytes {
+    let lines = if narrow {
+      [names[0] + ".exe", names[1], names[2]]
+    } else {
+      [names[0], names[1]]
+    }
+    @utf8.encode(lines.join("\n") + "\n")
+  }
+  let dos_expected = ["plain..exe", "encoded\uF02E", "both..exe", "space .exe"]
+    .map(name => dos_dir + "/" + name + "\n")
+    .join("")
+  for
+    (label, args, rows, code, expected) in [
+      ("raw", ["-mf", width_records], raw_names, 1, widths(windows_names, true)),
+      (
+        "punct",
+        ["-mf", width_records],
+        punct_names,
+        1,
+        widths(punct_windows, true),
+      ),
+      (
+        "literal",
+        ["-mf", width_records],
+        literal_names,
+        1,
+        widths(windows_names, false),
+      ),
+      ("native", ["-m", ..windows_names], [], 1, widths(windows_names, false)),
+      (
+        "dos-names",
+        ["-m", "/dos/plain.", "/dos/encoded.", "/dos/both.", "/dos/space "],
+        [],
+        0,
+        @utf8.encode(dos_expected),
+      ),
+      ("dot-input", ["-uf", "/dos/plain."], [], 0, b"plain-dot\n"),
+      ("encoded-input", ["-uf", "/dos/encoded."], [], 1, b""),
+      ("both-input", ["-uf", "/dos/both."], [], 0, b"plain-winner\n"),
+    ] {
+    @fs.write_file(
+      width_records,
+      rows.fold(init=b"", (out, row) => out + row + b"\n"),
+    )
+    compare_installed(
+      "suffix-width-" + label,
+      args,
+      root,
+      (code, if code == 0 { Some(b"") } else { None }),
+      Some(expected),
+    )
+  }
+  // Mode queries diagnose an invalid name and continue with subsequent records.
+  let present = b"/plain/following"
+  for
+    (tag, rows, valid) in [("raw", raw_names, 3), ("literal", literal_names, 2)] {
+    let cancelled = rows[valid] + b"/../cancelled"
+    let absent = rows[valid] + b"z/../cancelled"
+    let records = [..rows, cancelled, absent, present]
+    @fs.write_file(
+      width_records,
+      records.fold(init=b"", (out, row) => out + row + b"\n"),
+    )
+    let stdout = [..rows[:valid], present].fold(init=b"", (out, row) => {
+      out + row + b": binary\n"
+    })
+    let stderr = rows[valid:].fold(init=b"", (out, row) => {
+        out + b"cygpath: file '" + row + b"' - File name too long\n"
+      }) +
+      [cancelled, absent].fold(init=b"", (out, row) => {
+        out + b"cygpath: file '" + row + b"' - Not a directory\n"
+      })
+    compare_installed(
+      "suffix-width-mode-" + tag,
+      ["-Mf", width_records],
+      root,
+      (0, Some(stderr)),
+      Some(stdout),
+    )
+  }
+  // The native spelling encodes ':' as U+F03A, which takes two more UTF-8
+  // bytes. Compare both spellings with and without an installation selected.
+  for i, width in [251, 252, 255, 256] {
+    let operand = "é".repeat(100) + ":" + "a".repeat(width - 201)
+    if width >= 255 {
+      @fs.write_file(punct_windows[i], b"exact-record\n")
+    }
+    for
+      (spelling, name, bytes) in [
+        ("colon", operand, width),
+        ("literal", operand.replace_all(old=":", new="\uF03A"), width + 2),
+      ] {
+      let (code, stderr, stdout) = if bytes > 255 {
+        (1, b"cygpath: File name too long\n", b"")
+      } else if width >= 255 {
+        (0, b"", b"exact-record\n")
+      } else if bytes <= 251 {
+        (0, b"", b"punct-file\n")
+      } else {
+        (1, b"cygpath: No such file or directory\n", b"")
+      }
+      compare_file(
+        "file-width-" + spelling + "-" + width.to_string(),
+        dos_dir,
+        name,
+        code,
+        stderr,
+        stdout,
+      )
+    }
+    if width <= 252 {
+      let link = operand.replace_all(old="a", new="b")
+      @fs.symlink(
+        dos_dir + "/" + link.replace_all(old=":", new="\uF03A") + ".lnk",
+        target=punct_windows[i] + ".exe",
+        force_symlink=true,
+      )
+      let (code, stderr, stdout) = if width == 251 {
+        (0, b"", b"punct-file\n")
+      } else {
+        (1, b"cygpath: No such file or directory\n", b"")
+      }
+      compare_file(
+        "file-width-link-" + width.to_string(),
+        dos_dir,
+        link,
+        code,
+        stderr,
+        stdout,
+      )
+    }
+  }
+  let stored = [
+    "\uF020leading", "name\uF02E\uF020", "\uF020a\uF02E\uF020/\uF020b\uF02E", "mid . dle",
+    "file\uF02E", "file.", ".hidden", "records\uF02E",
+  ]
+  let drive = "/cygdrive/" +
+    dos_dir[:1].to_owned().to_lower() +
+    dos_dir[2:].to_owned()
+  let dos_cases = [
+    (
+      "paths",
+      [
+        "-m", "/dos/ leading", "/dos/name. ", "/dos/ a. / b.", "/dos/mid . dle",
+        "/inherited/file.", "/plain/file.", "/dos/.hidden", "/dos/records.",
+      ],
+      stored.map(name => dos_dir + "/" + name + "\n").join(""),
+    ),
+    ("read", ["-uf", "/dos/records."], "/cygdrive/c/encoded-leaf\n"),
+    (
+      "relative",
+      ["-m", " leading", "name. ", " a. / b."],
+      " leading\nname. \n a. / b\uF02E\n",
+    ),
+    (
+      "drive",
+      ["-m", drive + "/records.", dos_dir + "/records."],
+      dos_dir + "/records\uF02E\n" + dos_dir + "/records.\n",
+    ),
+  ]
+  let unc = "//localhost/" +
+    dos_dir[:1].to_owned() +
+    "$" +
+    dos_dir[2:].to_owned()
+  if @fs.exists(unc) {
+    let forward = unc + "/records."
+    let backward = forward.replace_all(old="/", new="\\")
+    let encoded = unc + "/records\uF02E\n"
+    dos_cases.push(("share-path", ["-m", forward, backward], encoded + encoded))
+    dos_cases.push(
+      (
+        "share-mode",
+        ["-M", forward, backward],
+        forward + ": binary\n" + backward + ": binary\n",
+      ),
+    )
+    dos_cases.push(
+      ("share-input-forward", ["-uf", forward], "/cygdrive/c/encoded-leaf\n"),
+    )
+    dos_cases.push(
+      ("share-input-backward", ["-uf", backward], "/cygdrive/c/encoded-leaf\n"),
+    )
+  }
+  for (label, names, expected) in dos_cases {
+    let here = if label == "relative" { dos_dir } else { root }
+    let tag = "link-lookup-dos-" + label
+    let oracle = probe(
+      output,
+      tag + "-oracle",
+      runtime_bin + "/cygpath.exe",
+      names,
+      here,
+      environment,
+    )
+    let port = probe(
+      output,
+      tag + "-wasm",
+      moonrun,
+      [wasm, "--", "--profile", profile, ..names],
+      here,
+      installed,
+    )
+    compare(
+      oracle.status == "completed" &&
+      oracle.exit_code == Some(0) &&
+      oracle.stderr_length == 0 &&
+      oracle.stdout_sha256 == digest(@utf8.encode(expected)) &&
+      port.status == "completed" &&
+      port.exit_code == oracle.exit_code &&
+      port.stdout_sha256 == oracle.stdout_sha256 &&
+      port.stderr_sha256 == oracle.stderr_sha256,
+      tag + " differs in " + profile,
+    )
+  }
+  // Use real NTFS reparse points with a .lnk suffix, including an encoded
+  // decoy on a DOS mount. The target mount makes following a link visible to -M.
+  @fs.write_file(
+    root + "/etc/fstab",
+    dos_table + escaped + "/text-origin /text ntfs text\n",
+  )
+  @fs.write_file(dos_dir + "/decoy-data", b"C:/wrong-file\n")
+  for
+    (name, destination) in [
+      ("ref.lnk", target + "/records"),
+      ("dot..lnk", target + "/records"),
+      ("decoy\uF02E.lnk", target + "/records"),
+      ("twins..lnk", target + "/records"),
+      ("twins\uF02E.lnk", dos_dir + "/decoy-data"),
+      ("dir.lnk", target + "/sub"),
+      ("pair.lnk", target + "/records"),
+    ] {
+    @fs.symlink(dos_dir + "/" + name, target=destination, force_symlink=true)
+  }
+  @fs.write_file(dos_dir + "/pair.exe", b"C:/chosen-exe\n")
+  let lnk_names = [
+    "/dos/ref", "/dos/dot.", "/dos/decoy.", "/dos/twins.", "/dos/dir", "/dos/dir.lnk",
+    "/dos/pair",
+  ]
+  let win_names = [
+    "ref.lnk", "dot..lnk", "decoy\uF02E", "twins..lnk", "dir", "dir.lnk", "pair.exe",
+  ]
+  let modes = ["text", "text", "binary", "text", "binary", "text", "text"]
+  let mode_lines = lnk_names
+    .mapi((i, name) => name + ": " + modes[i] + "\n")
+    .join("")
+  let parent_errors = b"cygpath: file '/dos/ref/child' - Not a directory\ncygpath: file '/dos/ref/../records' - Not a directory\n" +
+    b"cygpath: file '/dos/dir/../records' - No such file or directory\ncygpath: file '/dos/decoy./../records' - No such file or directory\n"
+  for
+    (tag, args, code, stdout, stderr) in [
+      (
+        "names",
+        ["-m", ..lnk_names],
+        0,
+        @utf8.encode(win_names.map(n => dos_dir + "/" + n + "\n").join("")),
+        b"",
+      ),
+      ("mode", ["-M", ..lnk_names], 0, @utf8.encode(mode_lines), b""),
+      (
+        "parents",
+        [
+          "-M", "/dos/ref/child", "/dos/ref/../records", "/dos/dir/../records", "/dos/dir.lnk/../records",
+          "/dos/decoy./../records",
+        ],
+        0,
+        b"/dos/dir.lnk/../records: text\n",
+        parent_errors,
+      ),
+      ("input", ["-uf", "/dos/ref"], 0, b"/cygdrive/c/through-target\n", b""),
+      (
+        "dos-input",
+        ["-uf", "/dos/twins."],
+        0,
+        b"/cygdrive/c/through-target\n",
+        b"",
+      ),
+      (
+        "decoy-input",
+        ["-uf", "/dos/decoy."],
+        1,
+        b"",
+        b"cygpath: No such file or directory\n",
+      ),
+      ("exe-input", ["-uf", "/dos/pair"], 0, b"/cygdrive/c/chosen-exe\n", b""),
+    ] {
+    compare_installed(
+      "reparse-lnk-" + tag,
+      args,
+      root,
+      (code, Some(stderr)),
+      Some(stdout),
+    )
+  }
+  for name in windows_names[:3] {
+    @fs.symlink(name + ".lnk", target=target + "/records", force_symlink=true)
+  }
+  @fs.write_file(
+    width_records,
+    raw_names[:3].fold(init=b"", (out, row) => out + row + b"\n"),
+  )
+  compare_installed(
+    "reparse-lnk-width-mode",
+    ["-Mf", width_records],
+    root,
+    (0, Some(b"")),
+    Some(
+      raw_names[0] +
+      b": text\n" +
+      raw_names[1] +
+      b": binary\n" +
+      raw_names[2] +
+      b": binary\n",
+    ),
+  )
+  let local_args = ["-mf", "ref"]
+  let local_oracle = probe(
+    output,
+    "reparse-lnk-local-oracle",
+    runtime_bin + "/cygpath.exe",
+    local_args,
+    dos_dir,
+    environment,
+  )
+  let local_port = probe(
+    output,
+    "reparse-lnk-local-implicit",
+    moonrun,
+    [wasm, "--", "--profile", profile, ..local_args],
+    dos_dir,
+    environment,
+  )
+  compare(
+    local_oracle.status == "completed" &&
+    local_oracle.exit_code == Some(0) &&
+    local_oracle.stdout_sha256 == digest(b"C:/through-target\n") &&
+    local_oracle.stderr_length == 0 &&
+    local_port.status == "completed" &&
+    local_port.exit_code == local_oracle.exit_code &&
+    local_port.stdout_sha256 == local_oracle.stdout_sha256 &&
+    local_port.stderr_sha256 == local_oracle.stderr_sha256,
+    "native .lnk file input from the working directory differs in " + profile,
+  )
+  // The capture files are inherited from a native parent on the cygdrive mount.
+  // Record the stream-mode boundary independently of path conversion parity.
+  let text_table = dos_table.replace_all(
+    old="cygdrive dos\n",
+    new="cygdrive dos,text\n",
+  )
+  let captures = path_text(@fs.realpath(output + "/observations")).replace_all(
+    old=" ",
+    new="\\040",
+  )
+  let expected_line = dos_dir + "/records\uF02E"
+  let streams : Array[Json] = []
+  for
+    (label, table) in [
+      ("text", text_table),
+      ("binary", text_table + captures + " /captures ntfs binary\n"),
+    ] {
+    @fs.write_file(root + "/etc/fstab", table)
+    @fs.write_file(output + "/redirected-" + label + ".fstab", table)
+    for pipes in [false, true] {
+      let text_file = label == "text" && !pipes
+      for
+        (stream, args, code, line) in [
+          ("stdout", ["-m", "/dos/records."], 0, expected_line),
+          (
+            "stderr",
+            ["-uf", "/dos/missing-records"],
+            1,
+            "cygpath: No such file or directory",
+          ),
+        ] {
+        let tag = "link-lookup-redirected-" +
+          label +
+          (if pipes { "-pipe" } else { "" }) +
+          (if stream == "stderr" { "-diagnostic" } else { "" })
+        let oracle = probe(
+          output,
+          tag + "-oracle",
+          runtime_bin + "/cygpath.exe",
+          args,
+          root,
+          environment,
+          pipes~,
+        )
+        let port = probe(
+          output,
+          tag + "-wasm",
+          moonrun,
+          [wasm, "--", "--profile", profile, ..args],
+          root,
+          installed,
+          pipes~,
+        )
+        let (reference, actual, empty_stream) = if stream == "stdout" {
+          (
+            oracle.stdout_sha256,
+            port.stdout_sha256,
+            oracle.stderr_length == 0 && port.stderr_length == 0,
+          )
+        } else {
+          (
+            oracle.stderr_sha256,
+            port.stderr_sha256,
+            oracle.stdout_length == 0 && port.stdout_length == 0,
+          )
+        }
+        let lf = digest(@utf8.encode(line + "\n"))
+        let crlf = digest(@utf8.encode(line + "\r\n"))
+        require(
+          oracle.status == "completed" &&
+          port.status == "completed" &&
+          oracle.exit_code == Some(code) &&
+          port.exit_code == Some(code) &&
+          empty_stream,
+          "unexpected exit or other stream in " + tag,
+        )
+        require(
+          reference == (if text_file { crlf } else { lf }),
+          "unexpected official stream bytes in " + tag,
+        )
+        if text_file {
+          // Record issue #15 separately, allowing a future runtime to match.
+          require(
+            actual == lf || actual == reference,
+            "unexpected Wasm stream bytes in " + tag,
+          )
+        } else {
+          compare(actual == reference, tag + " differs in " + profile)
+        }
+        streams.push({
+          "probe": tag,
+          "fstab": "redirected-" + label + ".fstab",
+          "transport": if pipes {
+            "pipe"
+          } else {
+            "file"
+          },
+          "stream": stream,
+          "official_ending": if reference == crlf {
+            "CRLF"
+          } else {
+            "LF"
+          },
+          "wasm_ending": if actual == crlf {
+            "CRLF"
+          } else {
+            "LF"
+          },
+          "exact": actual == reference,
+        })
+      }
+    }
+  }
+  save_json(output + "/redirected-streams.json", {
+    "parent": moonrun,
+    "cwd": root,
+    "profile": profile,
+    "observations": @json.to_json(streams),
+  })
+  let temp_table = "none /temporary usertemp binary\n"
+  @fs.write_file(root + "/etc/fstab", temp_table)
+  @fs.write_file(output + "/usertemp.fstab", temp_table)
+  let cleared = environment.copy()
+  for key in ["TMP", "TEMP", "USERPROFILE"] {
+    cleared.remove(key)
+  }
+  let windows = successful_text(
+    output,
+    probe(
+      output,
+      "usertemp-windows-directory",
+      runtime_bin + "/cygpath.exe",
+      ["-mW"],
+      root,
+      cleared,
+    ),
+  )
+  let recased = cleared.copy()
+  for key in ["SystemRoot", "WINDIR"] {
+    recased[key] = windows.to_lower().replace_all(old="/", new="\\")
+  }
+  recased["SystemTemp"] = base + "/unrelated"
+  let cases = [("unset", cleared, windows), ("recased", recased, windows)]
+  let second = base + "/second"
+  let third = base + "/third"
+  let long = "segment/".repeat(33) + "z"
+  fn candidate(
+    name : String,
+    tmp : String,
+    temp : String,
+    user : String,
+    expected : String,
+  ) -> Unit {
+    let vars = cleared.copy()
+    vars["TMP"] = tmp
+    vars["TEMP"] = temp
+    vars["USERPROFILE"] = user
+    cases.push((name, vars, expected))
+  }
+  let drive = root[:2].to_owned()
+  let limit = drive + "/" + "segment/".repeat(32) + "z"
+  candidate("length-260", limit, second, third, "//?/" + limit)
+  candidate("length-261", limit + "z", second, third, second)
+  candidate(
+    "collapsible",
+    base + "/seg/..".repeat(45) + "/short",
+    second,
+    third,
+    second,
+  )
+  candidate(
+    "nonascii-length",
+    drive + "/" + "😀abcdef/".repeat(30) + "z",
+    second,
+    third,
+    second,
+  )
+  candidate("user-profile", long, long, third, third)
+  candidate("all-long", long, long, long, windows)
+  for
+    (name, value, expected) in [
+      (
+        "extended",
+        "\\\\?\\" + base.replace_all(old="/", new="\\") + "\\absent",
+        base + "/absent",
+      ),
+      ("relative", "..\\missing", base + "/missing"),
+      ("drive", drive, root),
+      ("current-root", "\\cygpath-temp-probe", drive + "/cygpath-temp-probe"),
+      ("absolute", base + "/absent/../new", base + "/new"),
+    ] {
+    candidate(name, value, second, third, expected)
+  }
+  // probe() supplies no saved current directory on the alternate drive.
+  for other in ["C:", "D:"] {
+    if !root[:2].equal_ignore_ascii_case(other) && @fs.exists(other + "/") {
+      candidate(
+        "other-drive",
+        other + "cygpath-temp-probe",
+        second,
+        third,
+        other + "/cygpath-temp-probe",
+      )
+      break
+    }
+  }
+  for (name, vars, expected) in cases {
+    let argv = ["-am", "/temporary/file"]
+    let oracle = probe(
+      output,
+      "usertemp-" + name + "-oracle",
+      runtime_bin + "/cygpath.exe",
+      argv,
+      root,
+      vars,
+    )
+    vars["CYGPATH_ROOT"] = root
+    let port = probe(
+      output,
+      "usertemp-" + name + "-wasm",
+      moonrun,
+      [wasm, "--", "--profile", profile, ..argv],
+      root,
+      vars,
+    )
+    compare(
+      oracle.status == "completed" &&
+      oracle.exit_code == Some(0) &&
+      oracle.stderr_length == 0 &&
+      oracle.stdout_sha256 == digest(@utf8.encode(expected + "/file\n")) &&
+      port.status == "completed" &&
+      port.exit_code == oracle.exit_code &&
+      port.stdout_sha256 == oracle.stdout_sha256 &&
+      port.stderr_sha256 == oracle.stderr_sha256,
+      "usertemp " + name + " differs in " + profile,
+    )
+  }
+}
+
+///|
+async fn check_installed_bind(
+  output : String,
+  bin : String,
+  wasm : String,
+  moonrun : String,
+  cwd : String,
+  environment : Map[String, String],
+  compare : (Bool, String) -> Unit,
+) -> Unit {
+  let tmp = @fs.tmpdir(prefix="cygpath-bind-")
+  defer @fs.rmdir(tmp, recursive=true)
+  let root = path_text(@fs.realpath(tmp))
+  for
+    subdir in [
+      "/bin", "/etc", "/physical", "/physical/data", "/target", "/work", "/devfiles",
+      "/shadow",
+    ] {
+    @fs.mkdir(root + subdir)
+  }
+  for name in ["cygwin1.dll", "cygpath.exe"] {
+    @fs.write_file(
+      root + "/bin/" + name,
+      @fs.read_file(bin + "/" + name),
+      create_mode=CreateNew,
+    )
+  }
+  @fs.write_file(
+    root + "/cygdrive",
+    "physical-name-must-not-be-read\n",
+    create_mode=CreateNew,
+  )
+  let fstab = "/source/data /early none bind\n" +
+    root.replace_all(old=" ", new="\\040") +
+    "/physical /source ntfs posix=0,text\n" +
+    "/SOURCE/data /alias none bind\n/ALIAS/nested /chain none bind\n" +
+    root.replace_all(old=" ", new="\\040") +
+    "/target /text-target ntfs text\n" +
+    root.replace_all(old=" ", new="\\040") +
+    "/WORK /fold-work ntfs posix=0\n" +
+    root.replace_all(old=" ", new="\\040") +
+    "/é /filename-\uF0FF ntfs binary\n" +
+    "//localhost/cygpath-oracle-share /net-share ntfs binary\n" +
+    root.replace_all(old=" ", new="\\040") +
+    "/devfiles /dev/local ntfs text\n" +
+    root.replace_all(old=" ", new="\\040") +
+    "/shadow /dev/tty ntfs text\n" +
+    "/dev/tty /ignored-device none bind\n/dev/tty/sub /bound-device-child none bind\n"
+  @fs.write_file(root + "/etc/fstab", fstab)
+  @fs.write_file(output + "/bind-fstab.txt", fstab)
+  save_json(output + "/bind-installation.json", {
+    "root": root,
+    "official": artifact(root + "/bin/cygpath.exe"),
+    "runtime": artifact(root + "/bin/cygwin1.dll"),
+    "wasm": artifact(wasm),
+    "launcher": artifact(moonrun),
+    "fstab_sha256": digest(@utf8.encode(fstab)),
+  })
+  let installed = environment.copy()
+  installed["CYGPATH_ROOT"] = root
+  @fs.write_file(root + "/physical/data/known", b"abc")
+  @fs.write_file(root + "/devfiles/names", b"C:/file\n")
+  @fs.symlink(root + "/bin/mode-link", target=root + "/target")
+  @fs.write_file(root + "/target/known", b"child")
+  @fs.symlink(root + "/bin/CaseLink", target=root + "/target/known")
+  @fs.write_file(root + "/bin/exact", b"plain")
+  let shortcut_setup = probe(
+    output,
+    "explorer-shortcut-setup",
+    locate_tool("pwsh.exe"),
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      (
+        #|$ErrorActionPreference='Stop'
+        #|$path = [IO.Path]::Combine((Get-Location).Path, 'Explorer.lnk')
+        #|$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+        #|$shortcut.TargetPath = (Get-Item -LiteralPath 'exact').FullName
+        #|$shortcut.Description = 'ordinary Windows shell link'
+        #|$shortcut.Save()
+        #|[Console]::WriteLine([Convert]::ToHexString([IO.File]::ReadAllBytes($path)[0..75]))
+      ),
+    ],
+    root + "/bin",
+    environment,
+  )
+  ignore(successful_text(output, shortcut_setup))
+  @fs.write_file(root + "/bin/exact.exe", b"suffix")
+  @fs.write_file(root + "/bin/tool.conf.exe", b"suffix")
+  @fs.write_file(root + "/bin/names.lst.exe", b"C:/one\r\nC:/two\n")
+  @fs.symlink(root + "/bin/list-link", target=root + "/bin/names.lst.exe")
+  @fs.mkdir(root + "/bin/dir-only.exe")
+  @fs.write_file(root + "/work/tool.conf.exe", b"suffix")
+  @fs.mkdir(root + "/work/dir-only.exe")
+  let parent = "a".repeat(125) + "/" + "b".repeat(125)
+  @fs.mkdir(root + "/bin/" + "a".repeat(125))
+  let long_parent = "\\\\?\\" +
+    (root + "/bin/" + parent).replace_all(old="/", new="\\")
+  @fs.mkdir(long_parent)
+  for name in ["abc.exe", "abcd.exe"] {
+    @fs.write_file(long_parent + "\\" + name, b"suffix")
+  }
+  @fs.symlink(long_parent + "\\longlink", target=root + "/target/known")
+  let long_dir = "Directory for long names"
+  let long_file = long_dir + "\\Document with spaces.txt"
+  let hard_link = long_dir + "\\Second hard link.txt"
+  @fs.mkdir(root + "/bin/" + long_dir)
+  @fs.write_file(root + "/bin/" + path_text(long_file), b"long name")
+  let hard_setup = probe(
+    output,
+    "long-hardlink-setup",
+    locate_tool("pwsh.exe"),
+    [
+      "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; New-Item -ItemType HardLink -Path 'Directory for long names/Second hard link.txt' -Target (Get-Item -LiteralPath 'Directory for long names/Document with spaces.txt').FullName | Out-Null",
+    ],
+    root + "/bin",
+    environment,
+  )
+  ignore(successful_text(output, hard_setup))
+  async fn short_spelling(label : String, name : String) -> String {
+    successful_text(
+      output,
+      probe(
+        output,
+        "long-" + label + "-short-name",
+        root + "/bin/cygpath.exe",
+        ["-ws", name],
+        root + "/bin",
+        environment,
+      ),
+    )
+  }
+  let short_file = short_spelling("file", long_file)
+  let short_hard_link = short_spelling("hardlink", hard_link)
+  save_json(output + "/long-name-fixture.json", {
+    "file": long_file,
+    "short_file": short_file,
+    "hard_link": hard_link,
+    "short_hard_link": short_hard_link,
+    "observed_distinct_file_alias": short_file != long_file,
+    "observed_distinct_hardlink_alias": short_hard_link != hard_link,
+  })
+  @fs.write_file(root + "/bin/Case.TXT", b"case")
+  let short_parent = short_file.rev_split_once("\\").unwrap().0.to_owned()
+  let missing = short_parent + "\\absent.txt"
+  let records = root + "/etc/mode-records"
+  @fs.write_file(root + "/etc/parent-records", b"/usr/bin/cygpath.exe\n")
+  for
+    (label, args, stdout, stderr, code) in [
+      (
+        "explorer-shortcut",
+        ["-m", "/bin/Explorer.lnk", "/bin/Explorer"],
+        root + "/bin/Explorer.lnk\n" + root + "/bin/Explorer\n",
+        "",
+        0,
+      ),
+      (
+        "implicit-explorer-shortcut-input",
+        ["-uf", "/bin/Explorer"],
+        "",
+        "cygpath: No such file or directory\n",
+        1,
+      ),
+      (
+        "physical-dev-input",
+        ["-uf", "/dev/local/names"],
+        "/cygdrive/c/file\n",
+        "",
+        0,
+      ),
+      (
+        "reverse-device-mount",
+        ["-u", root + "/shadow/file"],
+        "/dev/tty/file\n",
+        "",
+        0,
+      ),
+      (
+        "filename-utf8-mount",
+        ["-u", root + "/\uF0C3\uF0A9/tail"],
+        "/filename-\uF0FF/tail\n",
+        "",
+        0,
+      ),
+      (
+        "invalid-nt-drive-relative",
+        ["-u", "\\??\\C:name"],
+        "",
+        "cygpath: error converting \"\\??\\C:name\" - Invalid argument\n",
+        1,
+      ),
+      (
+        "invalid-list-drive-relative",
+        ["-pu", "C:/ok;\\\\?\\C:name"],
+        "",
+        "cygpath: error converting \"C:/ok;\\\\?\\C:name\" - Unknown error -1\n",
+        1,
+      ),
+      (
+        "network-mount-traversal",
+        [
+          "-u", "//localhost/other/../cygpath-oracle-share/file", "//localhost//cygpath-oracle-share/sub/.",
+          "//localhost/cygpath-oracle-share/.",
+        ],
+        "/net-share/file\n/net-share/sub/\n/net-share\n",
+        "",
+        0,
+      ),
+      ("dos-dot", ["-d", "."], ".\n", "", 0),
+      (
+        "dos-existing-drive-root",
+        ["-d", root[:3].to_owned()],
+        root[:2].to_owned() + "\\\n",
+        "",
+        0,
+      ),
+      (
+        "dos-missing",
+        ["-ws", "absent83.txt"],
+        "",
+        "cygpath: cannot create short name of absent83.txt\n",
+        2,
+      ),
+      (
+        "dos-missing-list",
+        ["-msp", ".:absent83.txt:later"],
+        "",
+        "cygpath: cannot create short name of absent83.txt\n",
+        2,
+      ),
+      (
+        "dos-stream-prefix",
+        ["-tdos", ".", "absent83.txt"],
+        ".\n",
+        "cygpath: cannot create short name of absent83.txt\n",
+        2,
+      ),
+      ("long-observed-alias", ["-wl", short_file], long_file + "\n", "", 0),
+      ("long-hardlink-alias", ["-wl", short_hard_link], hard_link + "\n", "", 0),
+      ("long-missing", ["-wl", missing], missing + "\n", "", 0),
+      ("long-short-case", ["-wl", "cASE.txt"], "Case.TXT\n", "", 0),
+      ("long-link-case", ["-wl", "cASElINK"], "CaseLink\n", "", 0),
+      (
+        "long-preserves-case",
+        ["-wl", long_dir + "\\document WITH spaces.txt"],
+        long_dir + "\\document WITH spaces.txt\n",
+        "",
+        0,
+      ),
+      (
+        "long-list",
+        ["-mlp", short_file + ":" + missing],
+        path_text(long_file) + ";" + path_text(missing) + "\n",
+        "",
+        0,
+      ),
+      (
+        "long-link-child",
+        ["-ml", "mode-link/known"],
+        "mode-link/known\n",
+        "",
+        0,
+      ),
+      (
+        "executable",
+        ["-m", "/usr/bin/cygpath"],
+        root + "/bin/cygpath.exe\n",
+        "",
+        0,
+      ),
+      ("relative-executable", ["-w", "cygpath"], "cygpath.exe\n", "", 0),
+      (
+        "cwd-fold-suffix",
+        ["-m", "../fold-work/tool.conf"],
+        "tool.conf.exe\n",
+        "",
+        0,
+      ),
+      (
+        "cwd-fold-directory",
+        ["-w", "../fold-work/dir-only.exe/"],
+        "dir-only.exe\\\n",
+        "",
+        0,
+      ),
+      ("cwd-fold-self", ["-w", "../fold-work/."], ".\\\n", "", 0),
+      (
+        "cwd-fold-absolute",
+        ["-am", "../fold-work/tool.conf"],
+        root + "/WORK/tool.conf.exe\n",
+        "",
+        0,
+      ),
+      ("exact-name", ["-m", "/bin/exact"], root + "/bin/exact\n", "", 0),
+      (
+        "relative-259-suffix",
+        ["-m", parent + "/abc"],
+        parent + "/abc.exe\n",
+        "",
+        0,
+      ),
+      (
+        "relative-260-suffix",
+        ["-m", parent + "/abcd"],
+        "//?/" + root + "/bin/" + parent + "/abcd\n",
+        "",
+        0,
+      ),
+      (
+        "relative-260-explicit-absolute",
+        ["-am", parent + "/abcd"],
+        "//?/" + root + "/bin/" + parent + "/abcd.exe\n",
+        "",
+        0,
+      ),
+      (
+        "relative-260-link",
+        ["-m", parent + "/longlink"],
+        root + "/target/known\n",
+        "",
+        0,
+      ),
+      ("drive-directory-input", ["-mf", "/proc/cygdrive"], "", "", 0),
+      (
+        "file-input-suffix",
+        ["-uf", "/bin/names.lst"],
+        "/cygdrive/c/one\n/cygdrive/c/two\n",
+        "",
+        0,
+      ),
+      (
+        "file-input-relative-suffix",
+        ["-uf", "names.lst"],
+        "/cygdrive/c/one\n/cygdrive/c/two\n",
+        "",
+        0,
+      ),
+      (
+        "file-input-link",
+        ["-uf", "list-link"],
+        "/cygdrive/c/one\n/cygdrive/c/two\n",
+        "",
+        0,
+      ),
+      ("file-input-exact", ["-wf", "exact"], "plain\n", "", 0),
+      ("file-input-directory", ["-uf", "/bin/dir-only.exe"], "", "", 0),
+      (
+        "file-input-suffix-directory",
+        ["-uf", "dir-only"],
+        "",
+        "cygpath: No such file or directory\n",
+        1,
+      ),
+      (
+        "file-input-suffix-trailing",
+        ["-uf", "names.lst/"],
+        "",
+        "cygpath: Not a directory\n",
+        1,
+      ),
+      (
+        "proc-file-directory",
+        ["-w", "/proc/version/"],
+        "",
+        "cygpath: error converting \"/proc/version/\" - Not a directory\n",
+        1,
+      ),
+      (
+        "proc-absent",
+        ["-w", "/proc/cygpath-absent"],
+        "",
+        "cygpath: error converting \"/proc/cygpath-absent\" - No such file or directory\n",
+        1,
+      ),
+      (
+        "proc-file-child",
+        ["-w", "/proc/version/child"],
+        "",
+        "cygpath: error converting \"/proc/version/child\" - No such file or directory\n",
+        1,
+      ),
+      (
+        "suffix-list",
+        ["-mp", "/bin/tool.conf:/bin/dir-only"],
+        root + "/bin/tool.conf.exe;" + root + "/bin/dir-only\n",
+        "",
+        0,
+      ),
+      ("link-leaf", ["-m", "/bin/mode-link"], root + "/bin/mode-link\n", "", 0),
+      (
+        "link-existing-child",
+        ["-m", "/bin/mode-link/known"],
+        root + "/bin/mode-link/known\n",
+        "",
+        0,
+      ),
+      (
+        "link-missing-child",
+        ["-m", "/bin/mode-link/missing"],
+        root + "/target/missing\n",
+        "",
+        0,
+      ),
+      (
+        "link",
+        ["-m", "/bin/mode-link/../etc/parent-records"],
+        root + "/etc/parent-records\n",
+        "",
+        0,
+      ),
+      (
+        "relative",
+        ["-m", "mode-link/../etc/missing"],
+        root + "/etc/missing\n",
+        "",
+        0,
+      ),
+      (
+        "list",
+        ["-mp", "/bin/mode-link/../etc/first:/bin/cygpath.exe"],
+        root + "/etc/first;" + root + "/bin/cygpath.exe\n",
+        "",
+        0,
+      ),
+      (
+        "input",
+        ["-m", "-f", "/bin/mode-link/../etc/parent-records"],
+        root + "/bin/cygpath.exe\n",
+        "",
+        0,
+      ),
+      (
+        "absent",
+        ["-m", "/absent/../etc"],
+        "",
+        "cygpath: error converting \"/absent/../etc\" - No such file or directory\n",
+        1,
+      ),
+      (
+        "file",
+        ["-m", "/bin/cygpath.exe/../etc"],
+        "",
+        "cygpath: error converting \"/bin/cygpath.exe/../etc\" - Not a directory\n",
+        1,
+      ),
+    ] {
+    let test_cwd = root +
+      (if label.has_prefix("cwd-fold-") { "/work" } else { "/bin" })
+    let official = probe(
+      output,
+      "parent-" + label + "-oracle",
+      root + "/bin/cygpath.exe",
+      args,
+      test_cwd,
+      environment,
+    )
+    let project = probe(
+      output,
+      "parent-" + label + "-wasm",
+      moonrun,
+      [wasm, "--", ..args],
+      test_cwd,
+      installed,
+    )
+    compare(
+      official.status == "completed" &&
+      official.exit_code == Some(code) &&
+      official.stdout_sha256 == digest(@utf8.encode(stdout)) &&
+      official.stderr_sha256 == digest(@utf8.encode(stderr)) &&
+      project.status == "completed" &&
+      project.exit_code == official.exit_code &&
+      project.stdout_sha256 == official.stdout_sha256 &&
+      project.stderr_sha256 == official.stderr_sha256,
+      "installed Windows-output conversion differs: " + label,
+    )
+  }
+  @fs.write_file(
+    records, "-M /alias/known\n/bin/mode-link/missing\n\n/source/data/known/child\n/bin/cygpath.exe\n",
+  )
+  for
+    (label, args, stdout, stderr) in [
+      (
+        "argv",
+        ["-M", "/source/data/known", "/alias/missing", "/bin/cygpath.exe"],
+        "/source/data/known: text\n/alias/missing: text\n/bin/cygpath.exe: binary\n",
+        "",
+      ),
+      (
+        "records",
+        ["-o", "-f", records],
+        "/alias/known: text\n/bin/mode-link/missing: text\n/bin/cygpath.exe: binary\n",
+        "cygpath: file '' - No such file or directory\ncygpath: file '/source/data/known/child' - Not a directory\n",
+      ),
+    ] {
+    let official = probe(
+      output,
+      "mode-" + label + "-oracle",
+      root + "/bin/cygpath.exe",
+      args,
+      cwd,
+      environment,
+    )
+    let project = probe(
+      output,
+      "mode-" + label + "-wasm",
+      moonrun,
+      [wasm, "--", ..args],
+      cwd,
+      installed,
+    )
+    compare(
+      official.status == "completed" &&
+      official.exit_code == Some(0) &&
+      official.stdout_sha256 == digest(@utf8.encode(stdout)) &&
+      official.stderr_sha256 == digest(@utf8.encode(stderr)) &&
+      project.status == "completed" &&
+      project.exit_code == official.exit_code &&
+      project.stdout_sha256 == official.stdout_sha256 &&
+      project.stderr_sha256 == official.stderr_sha256,
+      "installed Cygwin file modes differ: " + label,
+    )
+  }
+  for
+    (name, path, suffix) in [
+      ("origin", "/early/file", "/source/data/file"),
+      ("case", "/ALIAS/file", "/physical/data/file"),
+      ("chain", "/chain/file", "/physical/data/nested/file"),
+      ("ignored-device", "/ignored-device", "/ignored-device"),
+      ("bound-device-child", "/bound-device-child/file", "/shadow/sub/file"),
+    ] {
+    let args = ["-m", path]
+    let official = probe(
+      output,
+      "bind-" + name + "-oracle",
+      root + "/bin/cygpath.exe",
+      args,
+      cwd,
+      environment,
+    )
+    let project = probe(
+      output,
+      "bind-" + name + "-wasm",
+      moonrun,
+      [wasm, "--", ..args],
+      cwd,
+      installed,
+    )
+    compare(
+      successful_text(output, official) == root + suffix &&
+      project.status == "completed" &&
+      project.exit_code == official.exit_code &&
+      project.stdout_sha256 == official.stdout_sha256 &&
+      project.stderr_sha256 == official.stderr_sha256,
+      "isolated Cygwin fstab bind differs: " + name,
+    )
+  }
+}
+
+///|
+fn explicit_mount_args(
+  wasm : String,
+  profile : String,
+  prefix : String,
+  raw : String,
+) -> Array[String] raise {
+  let args = [wasm, "--", "--profile", profile, "--drive-prefix", prefix]
+  for mount in mounted_context(raw, prefix) {
+    let key = text_field(mount, "posix")
+    args.append([
+      "--mount",
+      key,
+      text_field(mount, "windows"),
+      "--mount-case",
+      key,
+      text_field(mount, "case_policy"),
+    ])
+  }
+  args
+}
+
+///|
 async fn run(options : Map[String, String]) -> Unit {
   require(
     @async.platform is Windows,
     "CI official-oracle orchestration requires Windows",
   )
+  let comparison_failures : Array[String] = []
+  let mut extra_comparisons = 0
+  fn compare(matched : Bool, description : String) -> Unit {
+    extra_comparisons += 1
+    if !matched {
+      println("comparison failed: " + description)
+      comparison_failures.push(description)
+    }
+  }
   let profile = options.get("--profile").unwrap()
   let variant = options.get("--context-variant").unwrap_or("default")
   require(
@@ -753,7 +3067,6 @@ async fn run(options : Map[String, String]) -> Unit {
   let moon = path_text(@fs.realpath(options.get("--moon").unwrap()))
   let moonrun = path_text(@fs.realpath(options.get("--moonrun").unwrap()))
   let wasm = path_text(@fs.realpath(options.get("--wasm").unwrap()))
-  let native = path_text(@fs.realpath(options.get("--native").unwrap()))
   let repository = path_text(@fs.realpath("."))
   @fs.mkdir(options.get("--out").unwrap())
   let output = path_text(@fs.realpath(options.get("--out").unwrap()))
@@ -788,6 +3101,497 @@ async fn run(options : Map[String, String]) -> Unit {
   environment["SystemRoot"] = system_root
   save_json(output + "/environment.json", @json.to_json(environment))
   let powershell = locate_tool("pwsh.exe")
+  let codepage_probe = probe(
+    output,
+    "windows-codepage-api",
+    moon,
+    [
+      "run",
+      "--deny-warn",
+      repository + "/scripts/probe_windows_codepages.mbtx",
+      output + "/codepage-api-probe",
+      powershell,
+    ],
+    repository,
+    environment,
+    deadline=120000,
+  )
+  ignore(successful_text(output, codepage_probe))
+  let codepage_result = @json.parse(
+    @fs.read_file(output + "/codepage-api-probe/result.json").text(),
+  )
+  require(
+    bool_field(codepage_result, "assertions_passed"),
+    "CP29001 capability boundary requires successful independent Windows API diagnosis",
+  )
+  if variant == "default" {
+    check_mount_owners(
+      output, profile, bin, wasm, moonrun, cwd, environment, compare,
+    )
+    let installed = environment.copy()
+    installed["CYGPATH_ROOT"] = root
+    let cases : Array[(String, Array[String], Bytes, Bytes)] = [
+      (
+        "gsm-default",
+        ["-wC55000", "A^€@suffix", "@first"],
+        b"A\x1b\x14\x1be\n\n",
+        b"",
+      ),
+      ("gsm-55001", ["-wC55001", "Áç@tail"], b"\x1bA\x1b\x09\n", b""),
+      ("gsm-55002-mixed", ["-mC55002", "ÕÁ@tail"], b"\x1b/\x1b\x0e\n", b""),
+      ("gsm-55003", ["-wC55003", "Ğış@tail"], b"\x1bG\x1bi\x1bs\n", b""),
+      ("gsm-55004", ["-wC55004", "AΑΩω@tail"], b" A\x15\x15\n", b""),
+      ("gsm-list", ["-wpC55000", "a:b@cut:c"], b"a;b\n", b""),
+      (
+        "nt-null-mode",
+        ["-M", "/dev/null", "/dev/zero", "/dev/null/"],
+        b"/dev/null: binary\n/dev/zero: binary\n",
+        b"cygpath: file '/dev/null/' - Not a directory\n",
+      ),
+      ("nt-null-input", ["-wf", "/dev/null"], b"", b""),
+      (
+        "nt-null-ibm037",
+        ["-mC37", "/dev/null"],
+        b"\xe0\xe0\x4b\xe0\xc7\xd3\xd6\xc2\xc1\xd3\xd9\xd6\xd6\xe3\xe0\xc4\x85\xa5\x89\x83\x85\xe0\xd5\xa4\x93\x93\n",
+        b"",
+      ),
+      ("network-root-windows", ["-w", "//"], b"\\\\\n", b""),
+      ("network-root-input", ["-wf", "//"], b"", b""),
+      ("network-root-mode", ["-M", "//"], b"//: binary\n", b""),
+      (
+        "network-server-output",
+        ["-wp", "//absent.invalid://tsclient/://wsl$"],
+        b"\\\\absent.invalid;\\\\tsclient\\;\\\\wsl$\n",
+        b"",
+      ),
+      (
+        "network-server-absolute",
+        ["-am", "//localhost/", "//localhost@SSL@443/.", "\\\\127.0.0.1\\"],
+        b"//localhost\n//localhost@SSL@443\n//127.0.0.1\n",
+        b"",
+      ),
+      (
+        "network-server-mode",
+        ["-M", "//localhost", "//absent.invalid/"],
+        b"//localhost: binary\n//absent.invalid/: binary\n",
+        b"",
+      ),
+      ("network-server-input", ["-wf", "//localhost/"], b"", b""),
+      ("network-server-absent-input", ["-wf", "//absent.invalid/"], b"", b""),
+      (
+        "network-parent-windows",
+        [
+          "-m", "\\\\discard.invalid\\share\\..\\..\\localhost", "\\\\localhost\\data\\..",
+          "\\\\discard.invalid\\..\\..",
+        ],
+        b"//localhost\n//localhost/\n//\n",
+        b"",
+      ),
+      (
+        "network-parent-posix",
+        ["-m", "//127.0.0.1/../localhost", "//127.0.0.1/../..", "//../../.."],
+        b"//localhost\n//\n//\n",
+        b"",
+      ),
+      (
+        "network-parent-mode",
+        ["-M", "//127.0.0.1/.."],
+        b"//127.0.0.1/..: binary\n",
+        b"",
+      ),
+      ("network-parent-input", ["-wf", "//127.0.0.1/../localhost/"], b"", b""),
+      (
+        "leading-slashes",
+        ["-mp", "//:////proc/version:////dev/tty"],
+        b"//;/proc/version;/dev/tty\n",
+        b"",
+      ),
+    ]
+    let share = "//localhost/" + output[:1].to_owned() + "$"
+    let directory = share + output[2:].to_owned()
+    let accessible = output[1:].has_prefix(":/") &&
+      (try
+        @fs.read_file(directory + "/environment.json").binary() ==
+        @fs.read_file(output + "/environment.json").binary()
+      catch {
+        _ => false
+      })
+    save_json(output + "/network-share-fixture.json", {
+      "path": Json(directory),
+      "accessible": Json(accessible),
+    })
+    if accessible {
+      let operand = directory + "/observations/../empty.bin"
+      cases.push(
+        ("network-share-root", ["-m", share], @utf8.encode(share + "\n"), b""),
+      )
+      cases.push(
+        (
+          "network-share-parent-output",
+          ["-m", operand],
+          @utf8.encode(directory + "/empty.bin\n"),
+          b"",
+        ),
+      )
+      cases.push(("network-share-parent-input", ["-wf", operand], b"", b""))
+      for
+        (child, reason) in [
+          ("empty.bin", "Not a directory"),
+          ("absent-entry", "No such file or directory"),
+        ] {
+        let name = directory + "/" + child + "/.."
+        cases.push(
+          (
+            "network-parent-mode-" + child,
+            ["-M", name],
+            b"",
+            @utf8.encode("cygpath: file '" + name + "' - " + reason + "\n"),
+          ),
+        )
+      }
+    }
+    for (name, args, stdout, stderr) in cases {
+      let reference = probe(
+        output,
+        name + "-oracle",
+        cygpath,
+        args,
+        cwd,
+        environment,
+      )
+      compare(
+        reference.status == "completed" &&
+        reference.exit_code == Some(0) &&
+        reference.stdout_sha256 == digest(stdout) &&
+        reference.stderr_sha256 == digest(stderr),
+        "unexpected official " + name + " in " + profile,
+      )
+      for
+        (selection, env) in [
+          ("implicit", environment),
+          ("installed", installed),
+        ] {
+        let actual = probe(
+          output,
+          name + "-" + selection,
+          moonrun,
+          [wasm, "--", "--profile", profile, ..args],
+          cwd,
+          env,
+        )
+        compare(
+          actual.status == "completed" &&
+          actual.exit_code == reference.exit_code &&
+          actual.stdout_sha256 == reference.stdout_sha256 &&
+          actual.stderr_sha256 == reference.stderr_sha256,
+          "Wasm " + name + " differs in " + selection + " " + profile,
+        )
+      }
+    }
+  }
+  if profile == "msys2" && variant == "default" {
+    let installed = environment.copy()
+    installed["CYGPATH_ROOT"] = root
+    for
+      (name, args) in [
+        ("bin", ["-m", "/bin"]),
+        ("suffix", ["-w", "/bin/sh"]),
+        (
+          "local-leading-slashes",
+          ["-m", "///bin/sh", "////usr/bin/../bin/sh.exe"],
+        ),
+        ("reverse", ["-u", root + "/usr/bin/cygpath.exe"]),
+        ("drives", ["-u", "C:/"]),
+        ("cwd", ["-au", "."]),
+        ("mode", ["-M", "/bin/cygpath.exe"]),
+      ] {
+      let official = probe(
+        output,
+        "msys-install-" + name + "-oracle",
+        cygpath,
+        args,
+        cwd,
+        environment,
+      )
+      let project = probe(
+        output,
+        "msys-install-" + name + "-wasm",
+        moonrun,
+        [wasm, "--", "--profile=msys2", ..args],
+        cwd,
+        installed,
+      )
+      compare(
+        official.status == "completed" &&
+        official.exit_code == Some(0) &&
+        official.stdout_length > 0 &&
+        project.status == "completed" &&
+        project.exit_code == official.exit_code &&
+        project.stdout_sha256 == official.stdout_sha256 &&
+        project.stderr_sha256 == official.stderr_sha256,
+        "MSYS2 installation differs from cygpath: " + name,
+      )
+    }
+  }
+  if profile == "cygwin" && variant == "default" {
+    check_installed_bind(output, bin, wasm, moonrun, cwd, environment, compare)
+    let installed = environment.copy()
+    installed["CYGPATH_ROOT"] = root
+    // Keep the official device spellings and exit status for this session.
+    for device in ["null", "console"] {
+      ignore(
+        probe(
+          output,
+          "device-" + device,
+          cygpath,
+          ["-w", "/dev/" + device],
+          cwd,
+          environment,
+        ),
+      )
+    }
+    // Keep the native API spellings as evidence. For POSIX output Cygwin
+    // separately asks the filesystem for the directory's stored name.
+    for option in ["-wW", "-wS", "-wF0x24", "-wF0x25"] {
+      let raw = probe(
+        output,
+        "folder-raw" + option,
+        cygpath,
+        [option],
+        cwd,
+        environment,
+      )
+      let path = successful_text(output, raw)
+      require(!path.is_empty(), "empty official Windows folder: " + option)
+    }
+    let input = output + "/installed-input.txt"
+    @fs.write_file(
+      input,
+      b"/usr/bin/sh.exe\n/usr/lib/nonexistent\n",
+      create_mode=CreateNew,
+    )
+    let input_path = successful_text(
+      output,
+      probe(
+        output,
+        "installed-input-path",
+        cygpath,
+        ["-u", input],
+        cwd,
+        environment,
+      ),
+    )
+    @fs.write_file(
+      input + ".folders",
+      b"-wF1\n-F3\n-F4\n-F0xa\n-F0x11\n-F0x12\n-F0x31\n-F0x3d\n-wF0x403d\n-uF20\n-UF070\n-m /usr/bin/sh.exe\n",
+      create_mode=CreateNew,
+    )
+    @fs.write_file(
+      input + ".names",
+      @utf8.encode("-u C:/\uF0FF\n-pu C:/\uF0C3\uF0A9;;C:/\uF080\n"),
+      create_mode=CreateNew,
+    )
+    @fs.write_file(
+      input + ".narrow",
+      b"-w \xff\n-m /usr/bin/\x80\n-wp /usr/bin/\xff:/usr/lib/\xc3\xa9\n-wC1252 \xff\n",
+      create_mode=CreateNew,
+    )
+    @fs.write_file(
+      input + ".cesu-pairs",
+      b"-m /usr/bin/\xed\xa0\xbd\xed\xb8\x80\n-u C:/\xed\xa0\xbd\xed\xb8\x80\n-pu C:/\xed\xa0\xbd\xed\xb8\x80;relative\n-wC1252 /usr/lib/\xed\xa0\xbd\xed\xb8\x80\n",
+      create_mode=CreateNew,
+    )
+    let iscii_records = StringBuilder()
+    for page in 57002..<=57011 {
+      iscii_records.write_string(
+        "-mC\{page} /cygdrive/c/कকAখ/அఅಒഅଅਅઅ/क्\u{200c}क्\u{200d}क/€😀॰\n",
+      )
+    }
+    @fs.write_file(
+      input + ".iscii",
+      iscii_records.to_string(),
+      create_mode=CreateNew,
+    )
+    // Keep the observations for isolated units independent of pair parity.
+    @fs.write_file(
+      input + ".utf16-units",
+      b"/usr/bin/\xed\xa0\xbd\n/usr/bin/\xed\xb8\x80\n",
+      create_mode=CreateNew,
+    )
+    let units = probe(
+      output,
+      "filename-utf16-units",
+      cygpath,
+      ["-wC65001", "-f", input_path + ".utf16-units"],
+      cwd,
+      environment,
+    )
+    require(
+      units.status == "completed",
+      "Windows UTF-16 filename observation did not finish",
+    )
+    for
+      (name, args) in [
+        ("root", ["-m", "/"]),
+        ("filename-byte-ff", ["-u", "C:/\u{f0ff}"]),
+        ("filename-byte-records", ["-of", input_path + ".names"]),
+        ("filename-narrow-records", ["-of", input_path + ".narrow"]),
+        ("filename-cesu-pairs", ["-of", input_path + ".cesu-pairs"]),
+        ("filename-byte-pair", ["-u", "C:/\u{f0c3}\u{f0a9}"]),
+        ("filename-split-surrogate", ["-u", "ab😀" + "x".repeat(255)]),
+        (
+          "filename-byte-list",
+          ["-pu", root + "/bin/\u{f0ff};;C:/\u{f0c3}\u{f0a9}"],
+        ),
+        ("windows-folder", ["-W"]),
+        ("system-folder-proc", ["-US"]),
+        ("windows-folder-octal", ["-F044"]),
+        ("system-folder-hex", ["--folder=0x25"]),
+        ("folder-final-selector", ["-Fbad", "-AW"]),
+        ("folder-records", ["-of", input_path + ".folders"]),
+        ("physical-dev", ["-w", "/dev"]),
+        (
+          "physical-dev-names",
+          ["-mp", "/dev/cygpath-local:/dev/ttyS128:/dev/sddx64"],
+        ),
+        ("proc-files", ["-w", "/proc/version", "/proc/uptime", "/proc/meminfo"]),
+        (
+          "proc-directories",
+          [
+            "-wp", "/proc/.:/proc/net/:/proc/sysvipc:/proc/registry64/hkey_current_user",
+          ],
+        ),
+        ("proc-absolute", ["-aw", "/proc/net/..", "/proc/registry/"]),
+        ("proc-mode", ["-M", "/proc/uptime", "/proc/cygpath-absent", "/proc"]),
+        ("terminals", ["-w", "/dev/tty", "/dev/ptmx"]),
+        ("terminal-list", ["-mp", "/dev/tty:/dev/ptmx"]),
+        ("terminal-mode", ["-M", "/dev/tty", "/dev/ptmx", "/dev/tty/"]),
+        ("terminal-mixed-ebcdic", ["-mC37", "/dev/tty"]),
+        ("dev-ipc-directories", ["-mp", "/dev/shm:/dev/mqueue"]),
+        ("bin", ["-w", "/usr/bin/sh.exe"]),
+        ("bin-implicit-exe", ["-w", "/usr/bin/sh"]),
+        ("lib", ["-m", "/usr/lib/new-file"]),
+        ("reverse", ["-u", root + "/bin/sh.exe"]),
+        ("drive-relative-keep", ["-u", "C:name", "C:", "c:a/../b"]),
+        ("drive-relative-absolute", ["-au", "C:name"]),
+        (
+          "wide-argument-length",
+          [
+            "-u",
+            "abc" + "😀".repeat(127) + "x",
+            "abc" + "😀".repeat(127) + "xy",
+            "//server/share/" + "界".repeat(250),
+            "\\\\server\\share\\" + "界".repeat(250),
+            "\\\\?\\GLOBALROOT\\Device\\Null",
+            "\\\\?\\C:name",
+          ],
+        ),
+        ("wide-list-length", ["-pu", "abc" + "😀".repeat(127) + "xy;C:/end"]),
+        (
+          "network-fallback",
+          [
+            "-u", "\\\\server", "\\\\.\\COM1", "//server/missing/../share", "\\\\?\\UNC\\server\\share",
+            "\\??\\UNC\\server\\share",
+          ],
+        ),
+        (
+          "network-fallback-list",
+          ["-pu", "\\\\?\\UNC\\server\\other;;//server;\\\\.\\COM1"],
+        ),
+        (
+          "normalized-mount-tail",
+          [
+            "-u",
+            root + "/bin/.",
+            root + "/bin/nested/.",
+            root + "/bin/nested/child/..",
+            root + "/",
+          ],
+        ),
+        ("cwd", ["-am", "./nonexistent"]),
+        (
+          "null-and-pseudo-handles",
+          [
+            "--close", " +0x00rest", "-c-1", "-cfffffffffffffffe", "-u", "C:/test",
+          ],
+        ),
+        ("file", ["-m", "-f", input_path]),
+        (
+          "local-leading-slashes",
+          ["-m", "///usr/bin/sh", "////usr/bin/../bin/sh.exe"],
+        ),
+        ("local-leading-slashes-input", ["-m", "-f", "//" + input_path]),
+        ("symbol-windows", ["-wC42", "\u{f020}\u{f05c}\u{f0ff}"]),
+        ("symbol-mixed", ["-mC42", "\u{f041}\u{f05c}\u{f042}"]),
+        ("best-fit-drive-prefix", ["-wC1252", "＼＼？＼Ｃ：＼ｘ"]),
+        (
+          "best-fit-unc-prefix",
+          ["-mC1252", "＼＼？＼ＵＮＣ＼ｓ＼ｘ"],
+        ),
+        ("gb18030", ["-w", "-C54936", "/cygdrive/c/中€𐀀"]),
+        ("jis-20932", ["-wC20932", "/cygdrive/c/日ｶ丂髙😀"]),
+        ("jis-20932-mixed", ["-mC20932", "/cygdrive/c/伙"]),
+        ("gb2312-20936", ["-wC20936", "/cygdrive/c/中∥"]),
+        ("wansung-20949", ["-mC20949", "/cygdrive/c/한글₩힣"]),
+        ("logical-hebrew", ["-wC38598", "/cygdrive/c/אב·é😀"]),
+        ("euc-korean", ["-mC51949", "/cygdrive/c/한글₩힣\u0081😀"]),
+        ("iso2022-korean", ["-wC50225", "/cygdrive/c/한글 한/힣₩😀"]),
+        ("iso2022-jp-wide-kana", ["-wC50220", "/cygdrive/c/ｶﾞ髙①😀"]),
+        ("iso2022-jp-escape-kana", ["-wC50221", "/cygdrive/c/日ｶ本"]),
+        ("iso2022-jp-shift-kana", ["-mC50222", "/cygdrive/c/日ｶ本"]),
+        ("iso2022-cn-simplified", ["-wC50227", "/cygdrive/c/中文~文"]),
+        ("iso2022-cn-traditional", ["-mC50229", "/cygdrive/c/中万中"]),
+        ("hz-byte-zero", ["-wC52936", "/cygdrive/c/A\u{80}B"]),
+        ("hz-gb2312", ["-mC52936", "/cygdrive/c/中文~文/丂€😀"]),
+        ("iscii-pages", ["-of", input_path + ".iscii"]),
+        ("ansi-best-fit", ["-wC1252", "/cygdrive/c/a\u{202f}b\u{2012}c"]),
+        ("oem-best-fit", ["-wC437", "/cygdrive/c/a\u{2007}b"]),
+        (
+          "sjis-combining-kana",
+          ["-wC932", "/cygdrive/c/か\u{3099}は\u{309a}"],
+        ),
+        ("utf7", ["-wC65000", "/cygdrive/c/é+中/😀"]),
+        ("utf7-mixed", ["-mC65000", "/cygdrive/c/日本"]),
+        ("utf7-list", ["-wpC65000", "/cygdrive/c/é:/cygdrive/d/中"]),
+        ("utf7-root-local", ["-wrC65000", "/cygdrive/c/é"]),
+        ("ebcdic-root-local", ["-wrC37", "/cygdrive/c/A"]),
+        ("codepage-zero", ["-wC1252", "-C0", "/cygdrive/c/é中"]),
+        (
+          "gb18030-revision",
+          ["-w", "-C54936", "/cygdrive/c/\u{1e3f}\u{e7c7}\u{fe10}\u{e78d}"],
+        ),
+        ("gb18030-mixed", ["-m", "-C54936", "/cygdrive/c/乗"]),
+        ("sjis-mixed", ["-m", "-C932", "/cygdrive/c/ソ"]),
+        ("ebcdic-mixed", ["-m", "-C37", "/cygdrive/c/A"]),
+      ] {
+      let reference = probe(
+        output,
+        "installed-" + name + "-oracle",
+        cygpath,
+        args,
+        cwd,
+        environment,
+      )
+      let project = probe(
+        output,
+        "installed-" + name + "-wasm",
+        moonrun,
+        [wasm, "--", ..args],
+        cwd,
+        installed,
+      )
+      compare(
+        reference.status == "completed" &&
+        reference.exit_code == Some(0) &&
+        reference.stdout_length > 0 &&
+        project.status == "completed" &&
+        project.exit_code == reference.exit_code &&
+        project.stdout_sha256 == reference.stdout_sha256 &&
+        project.stderr_sha256 == reference.stderr_sha256,
+        "installed context differs from cygpath: " + name,
+      )
+    }
+  }
   let probe_environment = environment.copy()
   probe_environment["CYGPATH_CI_CWD"] = cwd
   let startup = probe(
@@ -827,29 +3631,6 @@ async fn run(options : Map[String, String]) -> Unit {
     probe_environment,
   )
   let host = @json.parse(successful_text(output, host_probe))
-  let codepage_probe = probe(
-    output,
-    "windows-codepage-api",
-    moon,
-    [
-      "run",
-      "--deny-warn",
-      repository + "/scripts/probe_windows_codepages.mbtx",
-      output + "/codepage-api-probe",
-      powershell,
-    ],
-    repository,
-    environment,
-    deadline=120000,
-  )
-  ignore(successful_text(output, codepage_probe))
-  let codepage_result = @json.parse(
-    @fs.read_file(output + "/codepage-api-probe/result.json").text(),
-  )
-  require(
-    bool_field(codepage_result, "assertions_passed"),
-    "CP29001 capability boundary requires successful independent Windows API diagnosis",
-  )
   let version = probe(
     output,
     "upstream-version",
@@ -1064,6 +3845,127 @@ async fn run(options : Map[String, String]) -> Unit {
     "usr_bin": usr_bin,
     "context_mount_source": "Only declarations from the raw mount table are supplied to the project; queried path mappings do not create extra mounts.",
   })
+  let measured_context = explicit_mount_args(wasm, profile, prefix, mount_table)
+  let fixed_ids = [0x14, 0x24, 0x25, 0x29, 0x38]
+  let folder_records = output + "/csidl-records.txt"
+  fn fixed_records(flags : Int32) -> String {
+    fixed_ids.map(id => "-uF" + (flags | id).to_string() + "\n").join("")
+  }
+  let baseline_records = output + "/csidl-existing.txt"
+  @fs.write_file(baseline_records, fixed_records(0))
+  let baseline = probe(
+    output,
+    "csidl-existing-oracle",
+    cygpath,
+    ["-of", baseline_records],
+    cwd,
+    environment,
+  )
+  let baseline_text = successful_text(output, baseline)
+  require(
+    baseline.stderr_length == 0 &&
+    baseline_text.split("\n").count() == fixed_ids.length(),
+    "all fixed Windows directories must exist for the CREATE comparison",
+  )
+  let folder_flags = [
+    0x100, 0x200, 0x400, 0x800, 0x4000, 0x7000, 0x8000, 0xff00,
+  ]
+  let unassigned = [
+    0x0c, 0x0f, 0x32, 0x33, 0x34, 0x3c, 0x10024, 0x4000025, 0x7fffffff,
+  ]
+  for id in 0x3f..<0x100 {
+    unassigned.push(id)
+  }
+  let folder_input = folder_flags.map(fixed_records).join("") +
+    unassigned.map(id => "-wF" + id.to_string() + "\n").join("") +
+    "-u folder-records-finished\n"
+  @fs.write_file(folder_records, folder_input)
+  let oracle = probe(
+    output,
+    "csidl-records-oracle",
+    cygpath,
+    ["-of", folder_records],
+    cwd,
+    environment,
+  )
+  let project = probe(
+    output,
+    "csidl-records-wasm",
+    moonrun,
+    measured_context + ["-of", folder_records],
+    cwd,
+    environment,
+  )
+  let baseline_bytes = @fs.read_file(output + "/" + baseline.stdout_path).binary()
+  let expected_stdout = folder_flags.fold(init=b"", (out, _) => {
+      out + baseline_bytes
+    }) +
+    b"folder-records-finished\n"
+  let expected_stderr = @utf8.encode(
+    "cygpath: failed to retrieve special folder path\n".repeat(
+      unassigned.length(),
+    ),
+  )
+  compare(
+    oracle.status == "completed" &&
+    oracle.exit_code == Some(0) &&
+    oracle.stdout_sha256 == digest(expected_stdout) &&
+    oracle.stderr_sha256 == digest(expected_stderr) &&
+    project.status == "completed" &&
+    project.exit_code == oracle.exit_code &&
+    project.stdout_sha256 == oracle.stdout_sha256 &&
+    project.stderr_sha256 == oracle.stderr_sha256,
+    "fixed and unassigned CSIDL records differ from the official executable",
+  )
+  for
+    (label, args, code) in [
+      ("folder-system-x86", ["-F", "41"], 0),
+      ("folder-system-x86-proc", ["-UF0x29"], 0),
+      ("folder-no-alias", ["-F0x1025"], 0),
+      ("folder-expanded", ["-F0x2024"], 0),
+      ("folder-no-alias-expanded", ["-F0x3025"], 0),
+      ("drive-link-directory", ["-m", "/proc/cygdrive"], 0),
+      ("absolute-root-directory", ["-aw", "/"], 0),
+      ("drive-relative-list", ["-pu", "C:\\one;D:relative"], 0),
+      ("drive-link-directory-slash", ["-aw", "/proc/cygdrive/"], 0),
+      ("drive-link-parent", ["-m", "/proc/cygdrive/../p3-alias-neighbor"], 0),
+      ("drive-link-drive", ["-w", "/proc/cygdrive/c/p3-alias-leaf"], 0),
+      (
+        "drive-link-non-drive",
+        ["-w", "/proc/cygdrive/p3-absent"],
+        if prefix == "/" {
+          0
+        } else {
+          1
+        },
+      ),
+    ] {
+    let official = probe(
+      output,
+      label + "-oracle",
+      cygpath,
+      args,
+      cwd,
+      environment,
+    )
+    let project = probe(
+      output,
+      label + "-wasm",
+      moonrun,
+      measured_context + args,
+      cwd,
+      environment,
+    )
+    compare(
+      official.status == "completed" &&
+      official.exit_code == Some(code) &&
+      project.status == "completed" &&
+      project.exit_code == official.exit_code &&
+      project.stdout_sha256 == official.stdout_sha256 &&
+      project.stderr_sha256 == official.stderr_sha256,
+      "conversion with measured mounts differs: " + label,
+    )
+  }
   if variant == "custom" {
     require(
       prefix == "/p3-drives",
@@ -1125,7 +4027,7 @@ async fn run(options : Map[String, String]) -> Unit {
     require(
       mounted.any(mount => {
         text_field(mount, "posix") == "/P3Fold" &&
-        text_field(mount, "case_policy") == "ascii-insensitive"
+        text_field(mount, "case_policy") == "windows-insensitive"
       }),
       "official mount did not report requested posix=0 policy",
     )
@@ -1139,7 +4041,7 @@ async fn run(options : Map[String, String]) -> Unit {
       } else {
         "https://github.com/cygwin/cygwin/blob/b11613e477c006b2ce0332463ed07f1118260e79/winsup/cygwin/mount.cc#L1330-L1405"
       },
-      "acceptance": "Mount declarations are checked against the configured targets. These probes retain the official selection result; they do not replace declarations with observations or accept any official/project difference. All supported custom fixtures must still match stdout, stderr, and exit status exactly in both backends and replay.",
+      "acceptance": "Mount declarations are checked against the configured targets. These probes retain the official selection result; they do not replace declarations with observations or accept any official/project difference. All supported custom fixtures must match stdout, stderr, and exit status exactly in Wasm collection and replay.",
     })
   }
   let windows_cwd = path_text(
@@ -1279,11 +4181,12 @@ async fn run(options : Map[String, String]) -> Unit {
     ],
     "deadline_ms": 10000,
   }
-  let manifests : Map[String, String] = Map([])
-  for (backend, executable) in [("wasm", wasm), ("native", native)] {
+  let backend = "wasm"
+  let manifest = output + "/manifest-wasm.json"
+  {
     let project : Json = {
-      "artifact": artifact(executable),
-      "launcher": artifact(if backend == "wasm" { moonrun } else { native }),
+      "artifact": artifact(wasm),
+      "launcher": artifact(moonrun),
       "backend": backend,
       "git_sha": git_sha,
       "dirty": git_dirty != "",
@@ -1296,9 +4199,7 @@ async fn run(options : Map[String, String]) -> Unit {
     }
     let fields = fields.copy()
     fields["project"] = project
-    let path = output + "/manifest-" + backend + ".json"
-    save_json(path, Json::object(fields))
-    manifests[backend] = path
+    save_json(manifest, Json::object(fields))
   }
   let signatures : Map[String, String] = Map([])
   let results : Array[GateCase] = []
@@ -1339,74 +4240,161 @@ async fn run(options : Map[String, String]) -> Unit {
     "files": @json.to_json(fixture_preparations),
   })
   for (suite, fixtures) in suites {
-    for backend in ["wasm", "native"] {
-      let manifest = manifests.get(backend).unwrap()
-      let collection = output + "/" + suite + "-" + backend + "-collect"
-      let replay = output + "/" + suite + "-" + backend + "-replay"
-      for
-        (mode, source, directory) in [
-          ("collect", fixtures, collection),
-          ("replay", collection, replay),
-        ] {
-        let name = suite + "-" + backend + "-" + mode
-        let execution = probe(
-          output,
-          name,
-          moon,
-          [
-            "run",
-            "--deny-warn",
-            repository + "/scripts/oracle.mbtx",
-            mode,
-            manifest,
-            source,
-            directory,
-          ],
-          repository,
-          environment,
-          deadline=600000,
+    let collection = output + "/" + suite + "-" + backend + "-collect"
+    let replay = output + "/" + suite + "-" + backend + "-replay"
+    for
+      (mode, source, directory) in [
+        ("collect", fixtures, collection),
+        ("replay", collection, replay),
+      ] {
+      let name = suite + "-" + backend + "-" + mode
+      let execution = probe(
+        output,
+        name,
+        moon,
+        [
+          "run",
+          "--deny-warn",
+          repository + "/scripts/oracle.mbtx",
+          mode,
+          manifest,
+          source,
+          directory,
+        ],
+        repository,
+        environment,
+        deadline=600000,
+      )
+      // oracle.mbtx exits 1 for raw comparison failures. The independently
+      // checked run file distinguishes those from infrastructure failures.
+      try {
+        require(
+          execution.status == "completed",
+          "collector process did not complete: " + name,
         )
-        // oracle.mbtx exits 1 for raw comparison failures. The independently
-        // checked run file distinguishes those from infrastructure failures.
-        try {
-          require(
-            execution.status == "completed",
-            "collector process did not complete: " + name,
-          )
-          if !validate_run(
-              directory,
-              profile,
-              suite,
-              mode,
-              backend,
-              manifest,
-              fixtures,
-              execution.exit_code,
-              signatures,
-              results,
-            ) {
-            accepted = false
-          }
-        } catch {
-          error => {
-            accepted = false
-            infrastructure.push({
-              "run": name,
-              "diagnostic": error.to_string(),
-              "execution": @json.to_json(execution),
-            })
-          }
+        if !validate_run(
+            directory,
+            profile,
+            suite,
+            mode,
+            backend,
+            manifest,
+            fixtures,
+            execution.exit_code,
+            signatures,
+            results,
+          ) {
+          accepted = false
         }
-        save_json(output + "/summary.json", {
-          "schema_version": 1,
-          "profile": profile,
-          "context_variant": variant,
-          "complete": false,
-          "accepted": false,
-          "raw_results_preserved": true,
-          "infrastructure_errors": @json.to_json(infrastructure),
-          "cases": @json.to_json(results),
-        })
+      } catch {
+        error => {
+          accepted = false
+          infrastructure.push({
+            "run": name,
+            "diagnostic": error.to_string(),
+            "execution": @json.to_json(execution),
+          })
+        }
+      }
+      save_json(output + "/summary.json", {
+        "schema_version": 1,
+        "profile": profile,
+        "context_variant": variant,
+        "complete": false,
+        "accepted": false,
+        "raw_results_preserved": true,
+        "infrastructure_errors": @json.to_json(infrastructure),
+        "cases": @json.to_json(results),
+      })
+    }
+  }
+  if variant == "custom" {
+    // Add this mount after recording the frozen matrix. Another declaration
+    // can change the order of equal aliases in the MSYS2 mount table.
+    let posix = "/p3-case-ÄΣ"
+    let native = cwd + "/case-ÄΣ"
+    @fs.mkdir(root + posix)
+    defer @fs.rmdir(root + posix)
+    @fs.mkdir(native)
+    defer @fs.rmdir(native)
+    ignore(
+      successful_text(
+        output,
+        probe(
+          output,
+          "set-unicode-mount",
+          bin + "/mount.exe",
+          ["-f", "-o", "posix=0", native, posix],
+          cwd,
+          environment,
+        ),
+      ),
+    )
+    defer @async.protect_from_cancel(() => {
+      ignore(
+        successful_text(
+          output,
+          probe(
+            output,
+            "unset-unicode-mount",
+            bin + "/umount.exe",
+            [posix],
+            cwd,
+            environment,
+          ),
+        ),
+      )
+    })
+    let raw = successful_text(
+      output,
+      probe(
+        output,
+        "unicode-mount-table",
+        bin + "/mount.exe",
+        [],
+        cwd,
+        environment,
+      ),
+    )
+    let explicit = explicit_mount_args(wasm, profile, prefix, raw)
+    for
+      (label, args) in [
+        ("forward", ["-m", "/p3-case-äσ/Keep"]),
+        ("reverse", ["-u", cwd + "/case-äσ/Keep"]),
+        ("final-sigma", ["-m", "/p3-case-äς/Keep"]),
+        ("component-boundary", ["-m", "/p3-case-äσx/Keep"]),
+      ] {
+      let official = probe(
+        output,
+        "mount-case-" + label + "-oracle",
+        cygpath,
+        args,
+        cwd,
+        environment,
+      )
+      let project = probe(
+        output,
+        "mount-case-" + label + "-wasm",
+        moonrun,
+        [..explicit, ..args],
+        cwd,
+        environment,
+      )
+      require(
+        official.status == "completed" &&
+        official.exit_code == Some(0) &&
+        official.stdout_length > 0 &&
+        project.status == "completed" &&
+        project.exit_code == official.exit_code &&
+        project.stdout_sha256 == official.stdout_sha256 &&
+        project.stderr_sha256 == official.stderr_sha256,
+        "Unicode mount case differs: " + label,
+      )
+      if label == "forward" {
+        require(
+          official.stdout_sha256 == digest(@utf8.encode(native + "/Keep\n")),
+          "positive control did not select the Unicode mount",
+        )
       }
     }
   }
@@ -1469,7 +4457,7 @@ async fn run(options : Map[String, String]) -> Unit {
       "--deny-warn",
       repository + "/scripts/oracle.mbtx",
       "fault-drill",
-      manifests.get("wasm").unwrap(),
+      manifest,
       output + "/profile-wasm-collect",
       output + "/fault-drills",
       powershell,
@@ -1505,6 +4493,7 @@ async fn run(options : Map[String, String]) -> Unit {
       })
   }
   accepted = accepted &&
+    comparison_failures.is_empty() &&
     coverage_verified &&
     fault_verified &&
     infrastructure.is_empty()
@@ -1528,6 +4517,8 @@ async fn run(options : Map[String, String]) -> Unit {
     "capability_boundary_observations": results
     .filter(result => result.gate_status == "capability-boundary")
     .length(),
+    "additional_comparisons": extra_comparisons,
+    "additional_comparison_failures": @json.to_json(comparison_failures),
     "coverage_verified": coverage_verified,
     "fault_drills_verified": fault_verified,
     "infrastructure_errors": @json.to_json(infrastructure),
@@ -1564,7 +4555,7 @@ fn self_test() -> Unit raise {
   let folded = mounted_context(
     "C:/fold on /P3Fold type ntfs (binary,posix=0,user)", "/cygdrive",
   )
-  assert_eq(text_field(folded[0], "case_policy"), "ascii-insensitive")
+  assert_eq(text_field(folded[0], "case_policy"), "windows-insensitive")
   assert_eq(folded.length(), 1)
   let raw_msys = mounted_context(
     "C:/msys64 on / type ntfs (binary,noacl,auto)\nC:/msys64/usr/bin on /bin type ntfs (binary,noacl,auto)",

@@ -1,6 +1,6 @@
 name = "ZSeanYves/cygpath"
 
-version = "0.1.1"
+version = "0.1.2"
 
 readme = "README.md"
 
@@ -15,5 +15,5 @@ preferred_target = "wasm"
 description = "A MoonBit implementation of Cygwin-style path conversion (in development)."
 
 import {
-  "moonbitlang/async@0.22.10",
+  "moonbitlang/x@0.5.9",
 }

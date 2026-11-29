@@ -6,9 +6,15 @@ pub(all) suberror ConversionError {
   EmptyPath
   PathTooLong(String)
   InvalidDrivePrefix
+  InvalidWindowsPrefix
+  NotDirectory
+  PathNotFound
+  NoSuchDeviceOrAddress
+  TooManyLinks
   InvalidPath(reason~ : String, offset~ : Int32)
   InvalidContext(field~ : String, reason~ : String)
   MissingContext(field~ : String)
+  NetworkServerLookup(String)
   UnsupportedNamespace(String)
   UnrepresentablePath(component~ : String, reason~ : String)
   InvalidOptions(String)

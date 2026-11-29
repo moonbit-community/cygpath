@@ -1,4 +1,24 @@
 ///|
+/// A mapped operand identifies a native filesystem entry or a virtual node.
+/// For a null-backed device, `native_input` identifies the POSIX null stream.
+#derive(Eq, Debug)
+pub(all) enum PathTarget[T] {
+  Filesystem(T, text_mode~ : Bool)
+  Virtual(directory~ : Bool)
+  NetworkDirectory(String?)
+  NullDevice(native_input~ : Bool)
+}
+
+///|
+pub extend PathTarget with Eq::{equal, not_equal}
+
+///|
+pub extend PathTarget with @debug.Debug::{to_repr}
+
+///|
+pub type ModeCandidate = PathTarget[String]
+
+///|
 /// The input grammar, independent of the machine running the conversion.
 #derive(Eq, Debug)
 pub(all) enum InputSyntax {
@@ -62,6 +82,7 @@ pub extend UnixPrefix with @debug.Debug::{to_repr}
 pub(all) enum MountCase {
   Sensitive
   AsciiInsensitive
+  WindowsInsensitive
 }
 
 ///|
@@ -76,15 +97,24 @@ pub struct Mount {
   priv posix : ParsedPath
   priv windows : ParsedPath
   priv case : MountCase
+  priv text_mode : Bool
+  priv dos_names : Bool
+  system : Bool?
 }
 
 ///|
 /// An immutable snapshot of the path environment. No conversion reads the host.
 pub struct Context {
   priv profile : Profile
+  priv nt_null : Bool?
+  priv network_servers : Map[String, Bool]
   priv drive_prefix : Array[String]
-  priv posix_mounts : Array[Mount]
-  priv windows_mounts : Array[Mount]
+  priv drive_text_mode : Bool
+  priv drive_dos_names : Bool
+  priv drive_case : MountCase
+  priv mounts : Array[Mount]
+  priv posix_mounts : Array[Int32]
+  priv windows_mounts : Array[Int32]
   priv posix_cwd : ParsedPath?
   priv windows_cwd : ParsedPath?
 }
@@ -97,6 +127,8 @@ priv enum PathRoot {
   DriveAbsolute(String)
   DriveRelative(String)
   WindowsRooted
+  NetworkRoot
+  NetworkServer(String)
   Unc(String, String)
 }
 
