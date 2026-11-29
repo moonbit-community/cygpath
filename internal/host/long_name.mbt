@@ -106,8 +106,15 @@ async fn link_alias_entry(path : String, name : String) -> String? {
   let mut candidate = None
   while dir.next(include_hidden=true) is Some(entry) {
     let child = prefix + entry.name
-    if @fs.kind(child, follow_symlink=false) is SymLink &&
-      @fs.realpath(child) == target {
+    let same_target = try
+      @fs.kind(child, follow_symlink=false) is SymLink &&
+      @fs.realpath(child) == target
+    catch {
+      // A vanished entry or dangling link cannot point to this live target.
+      @os_error.OsError(NotFound | NotDirectory, ..) => false
+      err => raise err
+    }
+    if same_target {
       if candidate is Some(_) ||
         @metadata.identity(child, follow_symlink=false) != Some(id) {
         return None

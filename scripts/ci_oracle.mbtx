@@ -218,6 +218,7 @@ async fn probe(
   cwd : String,
   environment : Map[String, String],
   deadline~ : Int32 = 30000,
+  pipes~ : Bool = false,
 ) -> Probe {
   println("ci_oracle: starting " + name)
   let stdout_path = "observations/" + name + ".stdout.bin"
@@ -229,6 +230,27 @@ async fn probe(
   let mut reason : String? = None
   try {
     code = @async.with_timeout_opt(deadline, () => {
+      if pipes {
+        let (code, stdout, stderr) = @process.collect_output(
+          program,
+          argv,
+          cwd~,
+          extra_env=environment,
+          inherit_env=false,
+          stdin=@process.redirect_from_file(output + "/empty.bin"),
+        )
+        @fs.write_file(
+          output + "/" + stdout_path,
+          stdout.binary(),
+          create_mode=CreateNew,
+        )
+        @fs.write_file(
+          output + "/" + stderr_path,
+          stderr.binary(),
+          create_mode=CreateNew,
+        )
+        return code
+      }
       @process.run(
         program,
         argv,
@@ -997,6 +1019,21 @@ async fn check_dos_names(
     "assigned alias must name the reparse point itself",
   )
   check("identity-link-alias", ["-wl", "idlink.alt"], "R+éF.lnk\n")
+  let neighbor = dir + "/unrelated.lnk"
+  let temporary_target = dir + "/unrelated-target"
+  @fs.write_file(temporary_target, b"neighbor", create_mode=CreateNew)
+  @fs.symlink(neighbor, target=temporary_target, force_symlink=true)
+  @fs.remove(temporary_target)
+  require(
+    @fs.kind(neighbor, follow_symlink=false) is SymLink &&
+    !@fs.exists(temporary_target),
+    "dangling sibling fixture must retain its own NTFS entry",
+  )
+  check(
+    "identity-link-dangling-sibling",
+    ["-wl", "r+Éf.LNK", "idlink.alt"],
+    "R+éF.lnk\nR+éF.lnk\n",
+  )
   @fs.write_file(dir + "/Ab", b"plain", create_mode=CreateNew)
   check(
     "shape-trailing",
@@ -2187,8 +2224,7 @@ async fn check_mount_owners(
     new="\\040",
   )
   let expected_line = dos_dir + "/records\uF02E"
-  let lf = digest(@utf8.encode(expected_line + "\n"))
-  let crlf = digest(@utf8.encode(expected_line + "\r\n"))
+  let streams : Array[Json] = []
   for
     (label, table) in [
       ("text", text_table),
@@ -2196,46 +2232,106 @@ async fn check_mount_owners(
     ] {
     @fs.write_file(root + "/etc/fstab", table)
     @fs.write_file(output + "/redirected-" + label + ".fstab", table)
-    let tag = "link-lookup-redirected-" + label
-    let args = ["-m", "/dos/records."]
-    let oracle = probe(
-      output,
-      tag + "-oracle",
-      runtime_bin + "/cygpath.exe",
-      args,
-      root,
-      environment,
-    )
-    let port = probe(
-      output,
-      tag + "-wasm",
-      moonrun,
-      [wasm, "--", "--profile", profile, ..args],
-      root,
-      installed,
-    )
-    require(
-      oracle.status == "completed" &&
-      port.status == "completed" &&
-      oracle.exit_code == Some(0) &&
-      port.exit_code == Some(0) &&
-      oracle.stderr_length == 0 &&
-      port.stderr_length == 0,
-      "redirected output failed in " + profile,
-    )
-    if label == "binary" {
-      compare(
-        oracle.stdout_sha256 == lf && port.stdout_sha256 == lf,
-        "binary redirection in " + profile,
-      )
-    } else {
-      require(
-        oracle.stdout_sha256 == crlf &&
-        (port.stdout_sha256 == crlf || port.stdout_sha256 == lf),
-        "unexpected text redirection in " + profile,
-      )
+    for pipes in [false, true] {
+      let text_file = label == "text" && !pipes
+      for
+        (stream, args, code, line) in [
+          ("stdout", ["-m", "/dos/records."], 0, expected_line),
+          (
+            "stderr",
+            ["-uf", "/dos/missing-records"],
+            1,
+            "cygpath: No such file or directory",
+          ),
+        ] {
+        let tag = "link-lookup-redirected-" +
+          label +
+          (if pipes { "-pipe" } else { "" }) +
+          (if stream == "stderr" { "-diagnostic" } else { "" })
+        let oracle = probe(
+          output,
+          tag + "-oracle",
+          runtime_bin + "/cygpath.exe",
+          args,
+          root,
+          environment,
+          pipes~,
+        )
+        let port = probe(
+          output,
+          tag + "-wasm",
+          moonrun,
+          [wasm, "--", "--profile", profile, ..args],
+          root,
+          installed,
+          pipes~,
+        )
+        let (reference, actual, empty_stream) = if stream == "stdout" {
+          (
+            oracle.stdout_sha256,
+            port.stdout_sha256,
+            oracle.stderr_length == 0 && port.stderr_length == 0,
+          )
+        } else {
+          (
+            oracle.stderr_sha256,
+            port.stderr_sha256,
+            oracle.stdout_length == 0 && port.stdout_length == 0,
+          )
+        }
+        let lf = digest(@utf8.encode(line + "\n"))
+        let crlf = digest(@utf8.encode(line + "\r\n"))
+        require(
+          oracle.status == "completed" &&
+          port.status == "completed" &&
+          oracle.exit_code == Some(code) &&
+          port.exit_code == Some(code) &&
+          empty_stream,
+          "unexpected exit or other stream in " + tag,
+        )
+        require(
+          reference == (if text_file { crlf } else { lf }),
+          "unexpected official stream bytes in " + tag,
+        )
+        if text_file {
+          // Record issue #15 separately, allowing a future runtime to match.
+          require(
+            actual == lf || actual == reference,
+            "unexpected Wasm stream bytes in " + tag,
+          )
+        } else {
+          compare(actual == reference, tag + " differs in " + profile)
+        }
+        streams.push({
+          "probe": tag,
+          "fstab": "redirected-" + label + ".fstab",
+          "transport": if pipes {
+            "pipe"
+          } else {
+            "file"
+          },
+          "stream": stream,
+          "official_ending": if reference == crlf {
+            "CRLF"
+          } else {
+            "LF"
+          },
+          "wasm_ending": if actual == crlf {
+            "CRLF"
+          } else {
+            "LF"
+          },
+          "exact": actual == reference,
+        })
+      }
     }
   }
+  save_json(output + "/redirected-streams.json", {
+    "parent": moonrun,
+    "cwd": root,
+    "profile": profile,
+    "observations": @json.to_json(streams),
+  })
   let temp_table = "none /temporary usertemp binary\n"
   @fs.write_file(root + "/etc/fstab", temp_table)
   @fs.write_file(output + "/usertemp.fstab", temp_table)

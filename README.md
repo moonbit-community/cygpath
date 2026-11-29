@@ -9,6 +9,10 @@ moonx ZSeanYves/cygpath -w --root 'C:\cygwin64' /usr/bin
 moonx ZSeanYves/cygpath -h
 ```
 
+Mooncakes version `0.1.1` supports the explicit-context examples above.
+To try the installation-aware `0.1.2` candidate from this checkout, run
+`moon run --target wasm . --` followed by the same cygpath options.
+
 Supports POSIX (`-u`), Windows (`-w`), and mixed (`-m`) output; absolute conversion
 (`-a`); path lists (`-p`); `/proc/cygdrive` output (`-U`); and root-local paths
 (`-r`). Drive, UNC, relative, and ordinary extended paths are supported, with
@@ -37,12 +41,12 @@ On Windows, select an installed Cygwin once in PowerShell:
 
 ```powershell
 $env:CYGPATH_ROOT = 'C:\cygwin64'
-moonx ZSeanYves/cygpath -w /usr/bin/sh
-moonx ZSeanYves/cygpath -am .
+moon run --target wasm . -- -w /usr/bin/sh
+moon run --target wasm . -- -am .
 ```
 
 For MSYS2, set `CYGPATH_ROOT` to its installation directory and run
-`moonx ZSeanYves/cygpath --profile=msys2 -w /bin/sh`. The CLI checks for
+`moon run --target wasm . -- --profile=msys2 -w /bin/sh`. The CLI checks for
 the selected runtime DLL, reads `etc/fstab`, and maps the process working
 directory. Cygwin adds its automatic `/usr/bin` and `/usr/lib` mounts.
 MSYS2 maps `/bin` to `usr/bin` unless the system fstab defines it. Its
@@ -105,7 +109,8 @@ and Unicode. For example, `-wl a+b.txt` prints `A+B.txt` when that is the
 name on disk. A missing path keeps its entire converted spelling. For a live
 native link supplied by an alias, the CLI can recover its own directory entry
 when exactly one link in the parent resolves to that target and its identity
-matches with link following disabled.
+matches with link following disabled. An unrelated dangling link in the same
+directory is skipped.
 
 On Windows, `-d` and `-s` preserve the input spelling of an existing path
 whose components already have unambiguous ASCII 8.3 names. This includes a
@@ -122,6 +127,11 @@ selects Fonts, `-F 0x29` selects SysWOW64 on 64-bit Windows, and `-F 0x38`
 selects Resources. Mounts and `-U` apply to each directory.
 Cygwin and Wasm produced the same output for `-W`, `-US`, `-F044` and
 `--folder=0x25` on the Windows runner. [Windows comparison](docs/09-remote-validation.md#november-wasm-validation)
+
+On Windows, a pipe or a binary-mounted output file receives LF. When a native
+parent redirects output to a file on a text mount, the Wasm CLI writes LF.
+The official runtime can write CRLF for the same operation.
+[Inherited output handles](https://github.com/moonbit-community/cygpath/issues/15)
 
 Unsupported: automatic selection among installations; reading alternate 8.3
 names; full Cygwin symlink resolution; raw Windows/mixed

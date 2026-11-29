@@ -54,7 +54,7 @@ async test "long lookup uses the entire original name when a component is missin
 }
 
 ///|
-async test "link alias lookup keeps the link entry and refuses ambiguous targets" {
+async test "link alias lookup skips dangling siblings and refuses ambiguous targets" {
   let tmp = @fs.tmpdir(prefix="cygpath-link-id-")
   defer @fs.remove(tmp, recursive=true)
   let dir = plain_native(@fs.realpath(tmp))
@@ -63,6 +63,9 @@ async test "link alias lookup keeps the link entry and refuses ambiguous targets
   @fs.write_binary(dir + "/other", b"file")
   @fs.symlink(link, target=dir + "/file")
   @fs.symlink(dir + "/Elsewhere", target=dir + "/other")
+  assert_eq(link_alias_entry(link, "Link"), Some("Link"))
+  @fs.remove(dir + "/other")
+  assert_true(@fs.kind(dir + "/Elsewhere", follow_symlink=false) is SymLink)
   assert_eq(link_alias_entry(link, "Link"), Some("Link"))
   @fs.symlink(dir + "/Twin", target=dir + "/file")
   assert_eq(link_alias_entry(link, "Link"), None)
