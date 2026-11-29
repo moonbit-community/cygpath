@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      registry_version:
+        description: Published cygpath version to verify through moonx
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -53,6 +58,23 @@ jobs:
           --out "${{ github.workspace }}/_build/cli-evidence"
       - name: Inspect package contents
         run: moon package --list
+      - name: Verify the published CLI through moonx
+        if: github.event_name == 'workflow_dispatch' && inputs.registry_version != ''
+        env:
+          CYGPATH_RELEASE: ${{ inputs.registry_version }}
+          EVIDENCE_DIR: ${{ runner.temp }}/cygpath-registry
+        shell: bash
+        run: >-
+          moon run --deny-warn scripts/check_cli.mbtx
+          --registry "ZSeanYves/cygpath@$CYGPATH_RELEASE"
+          --out "$EVIDENCE_DIR" --deadline-ms 120000
+      - name: Upload registry verification
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.registry_version != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: registry-evidence-${{ matrix.os }}
+          path: ${{ runner.temp }}/cygpath-registry
+          if-no-files-found: error
       - name: Upload process evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

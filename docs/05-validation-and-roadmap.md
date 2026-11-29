@@ -124,11 +124,11 @@ Review generated-interface changes. Use snapshot updates only for reviewed expec
 | P1: portable library | Implemented; public tests, immutable context, interfaces, and external consumer verified |
 | P2: executable | Implemented; both backends and three hosts pass the portable process suite |
 | P3: frozen official scope | Completed for the declared 152 rows, measured profiles/contexts, and two separate boundaries; strict comparisons, replay, coverage, and Windows fault drills pass |
-| P4: distribution and future scope | Owner publication and exact-version `moonx` retrieval pending; future capability additions need contracts and fresh evidence |
+| P4: distribution and future scope | Each release is verified through its exact Mooncakes coordinate on Linux, macOS and Windows. Future capability additions need contracts and fresh evidence. |
 
 P3 completion is bounded by the committed scope. It does not imply complete Windows filesystem behavior, arbitrary encodings, every official option, future upstream releases, or an unlimited “all pure implementations” claim. System-directory discovery, 8.3 identities, symlink/junction resolution, automatic environment discovery, and other unsupported host capabilities remain explicit.
 
-The repository owner will publish separately after version/account/package review. Afterwards, verify `moonx ZSeanYves/cygpath@<published-version>` on promised hosts. Local installation, workspace consumers, and CI cannot substitute for that exact registry retrieval.
+After publishing, run the [registry verification](08-development-and-release.md#publishing-and-registry-verification) with the released version.
 
 ## Performance
 

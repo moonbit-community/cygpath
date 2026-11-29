@@ -379,9 +379,9 @@ async fn main {
   let options : Map[String, String] = Map([])
   for i = 1; i < argv.length(); {
     let key = argv[i]
-    guard ["--wasm", "--out", "--moonrun", "--fixtures", "--deadline-ms"].contains(
-      key,
-    ) else {
+    guard [
+      "--wasm", "--registry", "--out", "--moonrun", "--fixtures", "--deadline-ms",
+    ].contains(key) else {
       fail("unknown collector option: " + key)
     }
     guard i + 1 < argv.length() else { fail("missing value for " + key) }
@@ -391,12 +391,34 @@ async fn main {
     options[key] = argv[i + 1]
     continue i + 2
   }
-  let wasm = options.get("--wasm").unwrap_or("")
   let output = options.get("--out").unwrap_or("")
-  guard wasm != "" && output != "" else {
-    fail(
-      "usage: moon run scripts/check_cli.mbtx --wasm <absolute artifact> --out <new absolute directory> [--moonrun <program>] [--fixtures <JSON>] [--deadline-ms 10000]",
-    )
+  guard output != "" else { fail("missing --out <new directory>") }
+  let (launcher, leading, artifact) = match
+    (options.get("--wasm"), options.get("--registry")) {
+    (Some(path), None) => {
+      let wasm = @fs.realpath(path)
+      let metadata : Json = {
+        "path": wasm,
+        "sha256": digest(@fs.read_file(wasm).binary()),
+      }
+      (options.get("--moonrun").unwrap_or("moonrun"), [wasm, "--"], metadata)
+    }
+    (None, Some(coordinate)) => {
+      let prefix = "ZSeanYves/cygpath@"
+      guard !options.contains("--moonrun") && coordinate.has_prefix(prefix) else {
+        fail("--registry requires ZSeanYves/cygpath@<exact release version>")
+      }
+      let parts = coordinate[prefix.length():].split(".").to_array()
+      guard parts.length() == 3 &&
+        parts.all(part => {
+          !part.is_empty() && part.iter().all(c => c is ('0'..<='9'))
+        }) else {
+        fail("--registry requires ZSeanYves/cygpath@<exact release version>")
+      }
+      ("moonx", [coordinate], ({ "coordinate": coordinate } : Json))
+    }
+    _ =>
+      fail("select one of --wasm <artifact> and --registry <exact coordinate>")
   }
   let deadline = @string.parse_int(
     options.get("--deadline-ms").unwrap_or("10000"),
@@ -448,8 +470,6 @@ async fn main {
       _ => fail("fixture requires exactly one stderr oracle")
     }
   }
-  // Realpath requires existing artifacts and avoids cwd-dependent execution.
-  let wasm = @fs.realpath(wasm)
   guard !@fs.exists(output) else { fail("output directory already exists") }
   @fs.mkdir(output)
   let output = @fs.realpath(output)
@@ -460,7 +480,6 @@ async fn main {
     b"",
     create_mode=CreateNew,
   )
-  let moonrun = options.get("--moonrun").unwrap_or("moonrun")
   let (moon_metadata, moon_code, _) = capture_metadata(
     output,
     "moon-version",
@@ -468,10 +487,15 @@ async fn main {
     ["version", "--all"],
     deadline,
   )
-  let (moonrun_metadata, moonrun_code, _) = capture_metadata(
+  let launcher_name = if options.contains("--registry") {
+    "moonx"
+  } else {
+    "moonrun"
+  }
+  let (launcher_metadata, launcher_code, _) = capture_metadata(
     output,
-    "moonrun-version",
-    moonrun,
+    launcher_name + "-version",
+    launcher,
     ["--version"],
     deadline,
   )
@@ -521,9 +545,11 @@ async fn main {
     }
   }
   let metadata_complete = moon_code == Some(0) &&
-    moonrun_code == Some(0) &&
+    launcher_code == Some(0) &&
     status_code == Some(0) &&
     head_state != "unresolved"
+  let toolchain : Map[String, Json] = { "moon": moon_metadata }
+  toolchain[launcher_name] = launcher_metadata
   let manifest : Json = {
     "schema_version": 2,
     "validation_kind": "portable-contract",
@@ -534,10 +560,10 @@ async fn main {
     },
     "start_unix_ms": Json(@env.now()),
     "fixture_sha256": digest(fixture_data),
-    "wasm": { "path": wasm, "sha256": digest(@fs.read_file(wasm).binary()) },
+    "wasm": artifact,
     "deadline_ms": Json(deadline),
     "metadata_complete": Json(metadata_complete),
-    "toolchain": { "moon": moon_metadata, "moonrun": moonrun_metadata },
+    "toolchain": @json.to_json(toolchain),
     "source": {
       "head_sha": Json(head_sha),
       "head_state": head_state,
@@ -588,14 +614,7 @@ async fn main {
     let expected_stdout = expected_outputs[fixture.case_id]
     let expected_stderr = expected_errors[fixture.case_id]
     let wasm_result = record(
-      fixture,
-      "wasm",
-      moonrun,
-      [wasm, "--"],
-      output,
-      deadline,
-      expected_stdout,
-      expected_stderr,
+      fixture, "wasm", launcher, leading, output, deadline, expected_stdout, expected_stderr,
     )
     observations.push(wasm_result)
     counts[wasm_result.status] = counts[wasm_result.status] + 1

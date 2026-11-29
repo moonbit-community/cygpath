@@ -26,6 +26,11 @@ Optional collector flags are `--moonrun <program>`, `--fixtures <JSON>`, and
 `--deadline-ms <positive-integer>` (default 10000). Existing output directories
 are rejected. Arguments are passed as arrays without shell interpolation.
 
+For a published release, use `--registry ZSeanYves/cygpath@0.2.0` in place
+of `--wasm`. Each fixture launches the pinned package with `moonx`. The
+manifest records the registry coordinate and the launcher version. The Check
+workflow accepts a `registry_version` input for this three-host verification.
+
 Optional `stdin_text` and `file_text` describe UTF-8 bytes; their corresponding
 `stdin_hex` and `file_hex` fields represent arbitrary bytes. Specify at most one
 representation for each input. Missing input content means zero bytes.

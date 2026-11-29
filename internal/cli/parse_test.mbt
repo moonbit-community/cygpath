@@ -27,7 +27,7 @@ test "help and version do not construct or inspect context" {
   assert_true(@cli.help_text().has_suffix("\n"))
   assert_eq(
     @cli.version_text(),
-    "cygpath (MoonBit) 0.1.2\nProfiles: cygwin, msys2\n",
+    "cygpath (MoonBit) 0.2.0\nProfiles: cygwin, msys2\n",
   )
 }
 

@@ -143,9 +143,8 @@ Local invocation:
 moon run --target wasm . -- -u 'C:\work\demo.txt'
 ```
 
-Mooncakes provides `ZSeanYves/cygpath@0.1.1`. The installation-aware Wasm
-CLI uses development version `0.1.2` pending a new owner release.
-[Release tracking](https://github.com/moonbit-community/cygpath/issues/13)
+The installation-aware Wasm CLI has the exact Mooncakes coordinate
+`ZSeanYves/cygpath@0.2.0`.
 
 Use the root coordinate to run a published version.
 
@@ -156,10 +155,10 @@ moonx ZSeanYves/cygpath@<published-version> -u 'C:\work\demo.txt'
 ```
 
 The `--` above separates `moon run` arguments. Cygpath itself accepts normal
-short flags such as `-h`, `-u`, and `-aw`. The development version output is:
+short flags such as `-h`, `-u`, and `-aw`. Version `0.2.0` prints
 
 ```text
-cygpath (MoonBit) 0.1.2
+cygpath (MoonBit) 0.2.0
 Profiles: cygwin, msys2
 ```
 

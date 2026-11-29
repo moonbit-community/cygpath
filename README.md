@@ -9,9 +9,8 @@ moonx ZSeanYves/cygpath -w --root 'C:\cygwin64' /usr/bin
 moonx ZSeanYves/cygpath -h
 ```
 
-Mooncakes version `0.1.1` supports the explicit-context examples above.
-To try the installation-aware `0.1.2` candidate from this checkout, run
-`moon run --target wasm . --` followed by the same cygpath options.
+To run this release by version, use `moonx ZSeanYves/cygpath@0.2.0`
+followed by the cygpath options.
 
 Supports POSIX (`-u`), Windows (`-w`), and mixed (`-m`) output; absolute conversion
 (`-a`); path lists (`-p`); `/proc/cygdrive` output (`-U`); and root-local paths
@@ -41,12 +40,12 @@ On Windows, select an installed Cygwin once in PowerShell:
 
 ```powershell
 $env:CYGPATH_ROOT = 'C:\cygwin64'
-moon run --target wasm . -- -w /usr/bin/sh
-moon run --target wasm . -- -am .
+moonx ZSeanYves/cygpath@0.2.0 -w /usr/bin/sh
+moonx ZSeanYves/cygpath@0.2.0 -am .
 ```
 
 For MSYS2, set `CYGPATH_ROOT` to its installation directory and run
-`moon run --target wasm . -- --profile=msys2 -w /bin/sh`. The CLI checks for
+`moonx ZSeanYves/cygpath@0.2.0 --profile=msys2 -w /bin/sh`. The CLI checks for
 the selected runtime DLL, reads `etc/fstab`, and maps the process working
 directory. Cygwin adds its automatic `/usr/bin` and `/usr/lib` mounts.
 MSYS2 maps `/bin` to `usr/bin` unless the system fstab defines it. Its

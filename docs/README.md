@@ -94,5 +94,4 @@ fixtures. The workflows retain process and official-oracle evidence separately.
 
 The original P0 template cleanup and design-only state are historical. Empty
 package checks from that stage are not implementation evidence. Module version
-`0.1.2` identifies the installation-aware candidate. The maintainer owns
-publication and the subsequent registry retrieval check.
+`0.2.0` identifies the installation-aware Wasm CLI and public conversion library.

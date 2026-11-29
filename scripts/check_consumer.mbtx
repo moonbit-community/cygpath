@@ -25,7 +25,7 @@ async fn main {
   )
   @fs.write_file(
     consumer + "/moon.mod",
-    "name = \"cygpath-tests/consumer\"\nimport {\n  \"ZSeanYves/cygpath@0.1.2\",\n}\n",
+    "name = \"cygpath-tests/consumer\"\nimport {\n  \"ZSeanYves/cygpath@0.2.0\",\n}\n",
   )
   @fs.write_file(
     consumer + "/moon.pkg",

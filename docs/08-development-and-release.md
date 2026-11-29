@@ -108,21 +108,21 @@ Local package review and the workspace consumer validate package layout and API
 visibility. They do not validate registry download, account ownership, or
 exact-version `moonx` execution.
 
-## Remaining release work
+## Publishing and registry verification
 
 1. Preserve the green baseline and rerun affected portable/official evidence
    after implementation, dependency, fixture, or scope changes.
 2. Select the release version, synchronize metadata and version output, and
    retain clean-commit artifact identities and applicable third-party notices.
-3. The repository owner will publish separately. Confirm the account and
-   `ZSeanYves/cygpath` coordinates independently of GitHub organization ownership.
-   No automatic publishing workflow is installed.
-4. After publication, retrieve
-   `moonx ZSeanYves/cygpath@<published-version>` on promised hosts and test help,
-   version, conversions, failures, file input, and stdin.
+3. Confirm the Mooncakes account with `moon whoami` and the available versions
+   with `moon view ZSeanYves/cygpath --versions`. Publish from the release
+   commit with `moon publish`.
+4. Dispatch the Check workflow with `registry_version` set to the published
+   version. The Linux, macOS and Windows jobs run the CLI contracts through
+   the exact `moonx` coordinate and retain the command, stdout, stderr and
+   exit status for each case.
 
-Publication and exact-version registry retrieval have not been performed by this
-work. P3 is complete for its frozen scope. The default Windows oracle jobs
+P3 is complete for its frozen scope. The default Windows oracle jobs
 retain the measured NTFS volume and Wasm file-identity checks in
 `ntfs-identity.json`, alongside the paired output for long-name lookup. See
 [issue #10](https://github.com/moonbit-community/cygpath/issues/10#issuecomment-7047844931).
