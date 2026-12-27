@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: hustcer/setup-moonbit@bdc8c076af1f4c5012a6ac3451a2009ec75bf921 # v1.22
+      - uses: hustcer/setup-moonbit@31d563abde3bedd3ea78c9c53d4c02fa76e71178 # v1.27
       - run: moon version --all
       - run: moon check --target all --deny-warn
       - run: moon test --target wasm --deny-warn
@@ -46,7 +46,6 @@ jobs:
         shell: pwsh
         run: >-
           moon run --target wasm --deny-warn tools/verify.mbtx --
-          --moon (Get-Command moon -CommandType Application).Source
           "cli/cygpath@$env:PACKAGE_VERSION"
 
   windows:
@@ -59,7 +58,7 @@ jobs:
         profile: [cygwin, msys2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: hustcer/setup-moonbit@bdc8c076af1f4c5012a6ac3451a2009ec75bf921 # v1.22
+      - uses: hustcer/setup-moonbit@31d563abde3bedd3ea78c9c53d4c02fa76e71178 # v1.27
       - run: moon build --target wasm --release --deny-warn
       - run: moon build --target native --release --deny-warn
       - if: matrix.profile == 'cygwin'

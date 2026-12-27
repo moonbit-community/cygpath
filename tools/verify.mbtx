@@ -5,7 +5,6 @@ import {
   "moonbitlang/core/async/process",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
-  "moonbitlang/core/path",
 }
 ----
 
@@ -213,30 +212,14 @@ fn main {
       "pass at least one release executable, Wasm file or cli/cygpath@version",
     )
   }
-  let moon = if args[:] is [_, "--moon", binary, _, ..] {
-    Some(binary)
-  } else {
-    None
-  }
-  let targets = if moon is Some(_) { args[3:] } else { args[1:] }
-  for target in targets {
+  for target in args[1:] {
     let work = @fs.tmpdir(prefix="cygpath-test")
     defer @fs.remove(work, recursive=true)
     let (command, leading) = if target.has_suffix(".wasm") {
       ("moonrun", [@fs.realpath(target), "--"])
     } else if target.has_prefix("cli/cygpath@") {
-      // Some installations ship only moon. The tool selects its moonx
-      // entry point from argv[0]. Keep this copy local to the test.
-      let launch = if moon is Some(exe) {
-        let name = work +
-          (if @path.sep == '\\' { "/moonx.exe" } else { "/moonx" })
-        @fs.write_binary(name, @fs.read_binary(exe), permission=0o755)
-        name
-      } else {
-        "moonx"
-      }
-      ignore(@process.run(launch, [target, "-V"], cwd=work))
-      (launch, [target])
+      ignore(@process.run("moonx", [target, "-V"], cwd=work))
+      ("moonx", [target])
     } else {
       (@fs.realpath(target), [])
     }
