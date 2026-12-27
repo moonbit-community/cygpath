@@ -157,7 +157,7 @@ async fn Session::operand(self : Session, name : BytesView) -> Unit {
 ///|
 async fn Session::record(
   self : Session,
-  raw : Bytes,
+  raw : BytesView,
   per_record : Bool,
 ) -> Unit {
   if per_record && raw.has_prefix(b"-") {

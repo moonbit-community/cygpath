@@ -8,7 +8,9 @@ test "all chunk boundaries preserve CRLF, NUL and final CR" {
     if batch.finish() is Some(tail) {
       parts.push(tail)
     }
-    assert_eq(parts, [b"one", b"two\rthree", b"", b"a", b"last\r"])
+    assert_eq(parts.map(s => s.to_owned()), [
+      b"one", b"two\rthree", b"", b"a", b"last\r",
+    ])
     assert_eq(batch.line, 5)
   }
 }
@@ -18,10 +20,18 @@ test "translated length limit and CR held across a full record" {
   let chunk = Bytes::make(8191, b'x')
   let rows = Records::new()
   assert_true(rows.feed(chunk + b"\r").collect().is_empty())
-  assert_eq(rows.feed(b"\nabc\n").collect(), [chunk, b"abc"])
-  assert_eq(rows.feed(chunk + b"y\n").collect(), [chunk + b"y", b""])
+  assert_eq(rows.feed(b"\nabc\n").collect().map(s => s.to_owned()), [
+    chunk, b"abc",
+  ])
+  assert_eq(rows.feed(chunk + b"y\n").collect().map(s => s.to_owned()), [
+    chunk + b"y",
+    b"",
+  ])
   assert_true(rows.feed(chunk + b"\r").collect().is_empty())
-  assert_eq(rows.feed(b"z\n").collect(), [chunk + b"\r", b"z"])
+  assert_eq(rows.feed(b"z\n").collect().map(s => s.to_owned()), [
+    chunk + b"\r",
+    b"z",
+  ])
   assert_true(rows.finish() is None)
 }
 

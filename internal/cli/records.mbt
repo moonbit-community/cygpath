@@ -17,50 +17,68 @@ fn Records::new() -> Records {
 }
 
 ///|
-fn Records::take(self : Records) -> Bytes {
-  let raw = self.bytes.to_bytes()
-  self.bytes.reset()
+/// Complete records borrow their input until the reader consumes the chunk.
+/// Only a record that spans chunks needs to be reassembled.
+fn Records::take(self : Records, tail : BytesView) -> BytesView {
+  let raw = if self.bytes.is_empty() {
+    tail
+  } else {
+    self.bytes.write_bytesview(tail)
+    let record = self.bytes.to_bytes()
+    self.bytes.reset()
+    record[:]
+  }
   self.line += 1
   if raw.find(b"\x00") is Some(end) {
-    raw[:end].to_owned()
+    raw[:end]
   } else {
     raw
   }
 }
 
 ///|
-fn Records::feed(self : Records, input : BytesView) -> Iter[Bytes] {
+fn Records::feed(self : Records, input : BytesView) -> Iter[BytesView] {
   let mut i = 0
   Iter(fn() {
-    while i < input.length() {
-      let b = input[i]
-      if self.cr {
-        self.cr = false
-        if b != b'\n' {
-          self.bytes.write_byte(b'\r')
-          if self.bytes.length() == RecordLimit {
-            return Some(self.take())
-          }
+    if i == input.length() {
+      return None
+    }
+    if self.cr {
+      self.cr = false
+      if input[i] != b'\n' {
+        self.bytes.write_byte(b'\r')
+        if self.bytes.length() == RecordLimit {
+          return Some(self.take(b""))
         }
       }
+    }
+    let start = i
+    let capacity = RecordLimit - self.bytes.length()
+    let limit = i + capacity.min(input.length() - i)
+    while i < limit && input[i] != b'\n' {
       i += 1
-      match b {
-        b'\r' => self.cr = true
-        b'\n' => return Some(self.take())
-        _ => {
-          self.bytes.write_byte(b)
-          if self.bytes.length() == RecordLimit {
-            return Some(self.take())
-          }
-        }
-      }
+    }
+    // A CR at the limit still forms a single newline with a following LF.
+    let cr = i > start && input[i - 1] == b'\r'
+    if i < input.length() && input[i] == b'\n' && (i < limit || cr) {
+      let end = if cr { i - 1 } else { i }
+      i += 1
+      return Some(self.take(input[start:end]))
+    }
+    if i == input.length() && cr {
+      self.cr = true
+      self.bytes.write_bytesview(input[start:i - 1])
+    } else if i - start == capacity {
+      return Some(self.take(input[start:i]))
+    } else {
+      self.bytes.write_bytesview(input[start:i])
     }
     None
   })
 }
 
 ///|
-fn Records::finish(self : Records) -> Bytes? {
+fn Records::finish(self : Records) -> BytesView? {
   if self.cr {
     self.bytes.write_byte(b'\r')
     self.cr = false
@@ -68,7 +86,7 @@ fn Records::finish(self : Records) -> Bytes? {
   if self.bytes.is_empty() {
     None
   } else {
-    Some(self.take())
+    Some(self.take(b""))
   }
 }
 
@@ -78,7 +96,7 @@ fn whitespace(b : Byte) -> Bool {
 }
 
 ///|
-fn parse_record(raw : Bytes) -> Request raise CommandError {
+fn parse_record(raw : BytesView) -> Request raise CommandError {
   let mut end = 0
   while end < raw.length() && !whitespace(raw[end]) {
     end += 1
