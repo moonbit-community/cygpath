@@ -309,3 +309,16 @@ test "directory suffixes and virtual boundaries survive mount selection" {
     is Err(@lib.InvalidDrivePrefix),
   )
 }
+
+///|
+test "an unrepresentable list result identifies the original member" {
+  let ctx = @lib.Context::new()
+  let result = Ok(
+    ctx.convert_list(";C:/first;;D:/\uF0FF;E:/last", from=Windows, to=Posix),
+  ) catch {
+    e => Err(e)
+  }
+  assert_true(
+    result is Err(@lib.ListEntryError(index=3, @lib.UnrepresentablePath(_))),
+  )
+}

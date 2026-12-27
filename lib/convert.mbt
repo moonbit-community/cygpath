@@ -135,11 +135,11 @@ pub fn Context::convert_list(
   unix_prefix~ : UnixPrefix = Configured,
   recognize_windows~ : Bool = false,
 ) -> String raise ConversionError {
-  let result = @buffer.Buffer()
+  let result = StringBuilder()
   let mut first = true
   for (index, name) in from.members(encode_text(paths), to~) {
     if !first {
-      result.write_byte(if to == Posix { b':' } else { b';' })
+      result.write_char(if to == Posix { ':' } else { ';' })
     }
     first = false
     if name.is_empty() {
@@ -150,17 +150,19 @@ pub fn Context::convert_list(
       name.find(b"\\") is Some(_)
     let base = absolute ||
       (detect && name.has_prefix(b"\\") && !name.has_prefix(b"\\\\"))
-    let converted = self.convert_bytes(
-      name,
-      from=if detect { Windows } else { from },
-      to~,
-      absolute=base,
-      unix_prefix~,
-      windows_input=ListMember,
-    ) catch {
+    try {
+      let converted = self.convert_bytes(
+        name,
+        from=if detect { Windows } else { from },
+        to~,
+        absolute=base,
+        unix_prefix~,
+        windows_input=ListMember,
+      )
+      result.write_string(text(converted))
+    } catch {
       e => raise ListEntryError(index~, e)
     }
-    result.write_bytesview(converted)
   }
-  text(result.to_bytes())
+  result.to_string()
 }
