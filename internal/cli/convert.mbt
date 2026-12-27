@@ -27,33 +27,45 @@ fn Options::source(
 }
 
 ///|
-async fn Host::one(self : Host, name : BytesView, opts : Options) -> Bytes {
+priv enum Route {
+  Lexical(@lib.InputSyntax, absolute~ : Bool)
+  Inspect(@lib.InputSyntax, absolute~ : Bool)
+}
+
+///|
+fn Host::conversion_source(
+  self : Host,
+  name : BytesView,
+  opts : Options,
+) -> Route {
   let (from, absolute) = opts.source(name)
-  if opts.to != Posix && self.use_filesystem(name, from) {
-    // Non-absolute C:child retains its drive-relative spelling. Looking up
-    // C:\child here would also probe the wrong executable suffix.
-    let drive_relative = !absolute &&
-      from == Windows &&
-      name is [b'a'..<=b'z' | b'A'..<=b'Z', b':', .. tail] &&
-      !(tail is [b'/' | b'\\', ..])
-    if !drive_relative {
-      let entity = self.entity(name, from, ConvertName(absolute~))
-      return @utf8.encode(entity)
-    }
-  }
-  let target : @lib.OutputFormat = if opts.to == Posix {
-    Posix
+  // A drive-relative C:child must not probe an executable at C:\child.
+  let relative = !absolute &&
+    from == Windows &&
+    name is [b'a'..<=b'z' | b'A'..<=b'Z', b':', .. tail] &&
+    !(tail is [b'/' | b'\\', ..])
+  if opts.to != Posix && !relative && self.use_filesystem(name, from) {
+    Inspect(from, absolute~)
   } else {
-    Windows
+    Lexical(from, absolute~)
   }
-  self.context.convert_bytes(
-    name,
-    from~,
-    to=target,
-    absolute~,
-    unix_prefix=opts.prefix,
-    windows_input=if opts.list { ListMember } else { Argument },
-  )
+}
+
+///|
+async fn Host::one(self : Host, name : BytesView, opts : Options) -> Bytes {
+  match self.conversion_source(name, opts) {
+    Inspect(from, absolute~) =>
+      @utf8.encode(self.entity(self.lookup(name, from), ConvertName(absolute~)))
+    Lexical(from, absolute~) =>
+      self.context.convert_bytes(
+        name,
+        from~,
+        to=if opts.to == Posix { Posix } else { Windows },
+        absolute~,
+        unix_prefix=opts.prefix,
+        windows_input=if opts.list { ListMember } else { Argument },
+      )
+  }
 }
 
 ///|
@@ -127,9 +139,9 @@ async fn Session::query_folder(
 async fn Session::operand(
   self : Session,
   name : BytesView,
-  future? : @async.Task[Bytes],
+  converted? : Result[Bytes, Error],
 ) -> Unit {
-  let mut pending = future
+  let mut pending = converted
   let opts = self.options
   if !opts.mode && name.is_empty() {
     if opts.ignore_empty {
@@ -155,9 +167,9 @@ async fn Session::operand(
           windows_input=Argument,
         )
         self.output.end_line()
-      } else if pending is Some(task) {
+      } else if pending is Some(result) {
         pending = None
-        self.output.line(task.wait())
+        self.output.line(result.unwrap_or_error())
       } else {
         self.output.line(self.host.convert(name, opts))
       }

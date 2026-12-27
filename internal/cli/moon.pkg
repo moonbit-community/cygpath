@@ -9,7 +9,6 @@ import {
   "moonbitlang/core/async/io",
   "moonbitlang/core/async/fs",
   "moonbitlang/core/async",
-  "moonbitlang/core/deque",
   "moonbitlang/core/async/stdio",
   "moonbitlang/core/async/os_error",
   "moonbitlang/core/env",

@@ -156,19 +156,35 @@ async fn Host::checked_parents(self : Host, name : BytesView) -> Bytes {
 }
 
 ///|
-/// File input and conversion both prefer an exact directory entry over
-/// executable suffixes. Mode queries never infer a missing .exe name.
-async fn Host::candidate(
+priv struct Lookup {
+  name : BytesView
+  from : @lib.InputSyntax
+  path : @lib.NativePath
+}
+
+///|
+async fn Host::lookup(
   self : Host,
   name : BytesView,
   from : @lib.InputSyntax,
-  purpose : Purpose,
-) -> (@lib.NativePath, String, String) {
+) -> Lookup {
   let path = if from == Posix && name.find(b"..") is Some(_) {
     self.context.resolve(self.checked_parents(name), from~)
   } else {
     self.context.resolve(name, from~)
   }
+  { name, from, path, }
+}
+
+///|
+/// File input and conversion both prefer an exact directory entry over
+/// executable suffixes. Mode queries never infer a missing .exe name.
+async fn Host::candidate(
+  self : Host,
+  lookup : Lookup,
+  purpose : Purpose,
+) -> (@lib.NativePath, String, String) {
+  let { name, from, path, } = lookup
   let full = path.windows_name()
   if path.node != FileSystem {
     return (path, full, "")
@@ -273,11 +289,11 @@ async fn Host::candidate(
 ///|
 async fn Host::entity(
   self : Host,
-  name : BytesView,
-  from : @lib.InputSyntax,
+  lookup : Lookup,
   purpose : Purpose,
 ) -> String {
-  let (path, full, suffix) = self.candidate(name, from, purpose)
+  let { name, from, .. } = lookup
+  let (path, full, suffix) = self.candidate(lookup, purpose)
   if purpose is ReadInput {
     match path.node {
       Virtual(directory=true) | Network => return ""
@@ -350,7 +366,7 @@ async fn Host::mode(
     raise @lib.PathNotFound
   }
   if self.use_filesystem(name, from) {
-    let (path, full, _) = self.candidate(name, from, ReadMode)
+    let (path, full, _) = self.candidate(self.lookup(name, from), ReadMode)
     if path.node == FileSystem {
       // A native alias in a parent can leave the selected text mount,
       // including when the final leaf does not exist yet.
@@ -412,7 +428,7 @@ async fn Host::open_input(self : Host, path : String) -> @fs.File? {
   let source = file_syntax(bytes)
   let mapped = self.use_filesystem(bytes, source)
   let actual = if mapped {
-    self.entity(bytes, source, ReadInput) catch {
+    self.entity(self.lookup(bytes, source), ReadInput) catch {
       @lib.ConversionError::_ as e => {
         if errno(e) is Some(reason) {
           raise fail_cli(reason)

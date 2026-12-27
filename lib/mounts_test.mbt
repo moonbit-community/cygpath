@@ -175,3 +175,18 @@ test "absolute drive operands share one mount rule across Windows spellings" {
     "/checkout/dir:/cygdrive/d/src2/leaf",
   )
 }
+
+///|
+test "a stored working directory keeps suffix and component boundaries intact" {
+  let ctx = @lib.Context::new(
+    windows_cwd="D:/work",
+    drive_case=WindowsInsensitive,
+  )
+  let tool = ctx.resolve(b"d:/WORK/sub/hello", from=Windows)
+  assert_eq(ctx.relative_name(tool, suffix=".exe"), Some("sub\\hello.exe"))
+  assert_eq(ctx.relative_name(tool), tool.relative_to("D:/work"))
+  assert_true(
+    ctx.relative_name(ctx.resolve(b"D:/workspace/tmp", from=Windows)) is None,
+  )
+  assert_true(@lib.Context::new().relative_name(tool) is None)
+}
