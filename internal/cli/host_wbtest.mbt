@@ -37,6 +37,8 @@ test "candidate components are bounded DOS names" {
   assert_eq(dos_part("long file", 6), "LONGFI")
   assert_eq(dos_part("a+b", 6), "A_B")
   assert_eq(dos_part("text", 3), "TEX")
+  assert_eq(dos_tag("a.txt7"), "B720")
+  assert_eq(dos_tag("hello long number 5.txt"), "C90E")
 }
 
 ///|

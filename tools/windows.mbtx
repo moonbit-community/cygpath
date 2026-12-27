@@ -280,6 +280,9 @@ async fn Suite::standard(self : Suite) -> Unit {
       "-ms", "data/Long Folder Name/hello long name.txt", "data/Long Folder Name/hello long number.txt",
     ])
     self.compare(["-wl", "data/LONGFO~1/HELLOL~1.TXT"])
+    self.compare([
+      "-d", "data/a.txt7", "data/Long Folder Name/hello long number 5.txt", "data/Long Folder Name/hello long number 7.txt",
+    ])
   }
   self.compare(["-d", "data/MIXED.txt", ".", ".."])
   self.compare(["-ws", "data/absent.txt"], status=2)
@@ -380,6 +383,13 @@ fn main {
   @fs.mkdir(work + "/data/Long Folder Name")
   @fs.write_text(work + "/data/Long Folder Name/hello long name.txt", "one")
   @fs.write_text(work + "/data/Long Folder Name/hello long number.txt", "two")
+  for i in 1..<=7 {
+    @fs.write_text(
+      work + "/data/Long Folder Name/hello long number \{i}.txt",
+      "",
+    )
+  }
+  @fs.write_text(work + "/data/a.txt7", "")
   @fs.mkdir(work + "/space here")
   @fs.mkdir(work + "/Dostree")
   @fs.mkdir(work + "/Text")

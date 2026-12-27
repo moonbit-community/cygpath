@@ -45,6 +45,24 @@ fn dos_part(part : StringView, limit : Int32) -> String {
 }
 
 ///|
+/// A later 8.3 collision can replace four stem characters with a tag
+/// derived from the stored UTF-16 name. It is a lookup hint, never proof
+/// of an alias. See the behavior notes for the observed NTFS convention.
+fn dos_tag(name : StringView) -> String {
+  let mut sum = 0
+  for code in name.code_units() {
+    sum = (sum * 37 + code.to_int()) & 0xffff
+  }
+  let value = (sum * 314159269).abs() % 1000000007
+  let tag = StringBuilder()
+  for shift in [0, 4, 8, 12] {
+    let n = (value >> shift) & 15
+    tag.write_char((if n < 10 { 48 + n } else { 55 + n }).unsafe_to_char())
+  }
+  tag.to_string()
+}
+
+///|
 async fn short_component(prefix : String, part : StringView) -> String {
   if exists_as(prefix, follow=false) is Some(SymLink) {
     raise unsupported("cannot verify short spelling of a link")
@@ -52,23 +70,37 @@ async fn short_component(prefix : String, part : StringView) -> String {
   let original = @fs.realpath(prefix) catch {
     _ => raise unsupported("cannot verify stored short name")
   }
-  let (base, ext) = match part.rev_split_once(".") {
+  let stored = @path.Path(original).basename()
+  let (base, ext) = match stored.rev_split_once(".") {
     Some((head, ext)) if !head.is_empty() => (head, ext)
-    _ => (part, ""[:])
+    _ => (stored, ""[:])
   }
   let stem = dos_part(base, 6)
   let extension = dos_part(ext, 3)
   let suffix = if extension.is_empty() { "" } else { "." + extension }
   let parent = prefix[:prefix.length() - part.length()].to_owned()
-  for n in 1..<=9 {
-    let entry = "\{stem}~\{n}\{suffix}"
-    let candidate = parent + entry
-    if exists_as(candidate, follow=false) is Some(Directory | Regular) {
-      let resolved = @fs.realpath(candidate) catch { _ => continue }
-      if resolved == original {
-        return entry
+  async fn verified(head : String, first : Int32, last : Int32) -> String? {
+    for n in first..<=last {
+      let entry = "\{head}~\{n}\{suffix}"
+      let candidate = parent + entry
+      if exists_as(candidate, follow=false) is Some(Directory | Regular) {
+        let resolved = @fs.realpath(candidate) catch { _ => continue }
+        if resolved == original {
+          return Some(entry)
+        }
       }
     }
+    None
+  }
+  if stem.length() > 2 && verified(stem, 1, 4) is Some(found) {
+    return found
+  }
+  let tagged = dos_part(base, 2) + dos_tag(stored)
+  if verified(tagged, 1, 9) is Some(found) {
+    return found
+  }
+  if verified(stem, if stem.length() > 2 { 5 } else { 1 }, 9) is Some(found) {
+    return found
   }
   raise unsupported("no verified short alias for \{part}")
 }
