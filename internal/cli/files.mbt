@@ -17,7 +17,7 @@ priv enum Spelling {
 /// Metadata lives for one argument list or one read. Opening files and
 /// inspecting leaf entries for mode queries always use the live filesystem.
 priv struct FileProbes {
-  kinds : Map[String, @fs.FileKind?]
+  kinds : Map[String, Probe]
   spellings : Map[Spelling, String]
   mut mode_parent : (String, String)?
   mut absent : String?
@@ -66,14 +66,14 @@ async fn FileProbes::kind(
   path : String,
   purpose : Purpose,
   follow~ : Bool = false,
-) -> @fs.FileKind? {
-  guard purpose is ConvertName(_) else { return exists_as(path, follow~) }
+) -> Probe {
+  guard purpose is ConvertName(_) else { return inspect_kind(path, follow~) }
   if self.kinds.get(path) is Some(kind) {
     return kind
   }
-  let kind = exists_as(path, follow=false)
-  if kind is Some(SymLink) {
-    return if follow { exists_as(path) } else { kind }
+  let kind = inspect_kind(path, follow=false)
+  if kind is Found(SymLink) {
+    return if follow { inspect_kind(path, follow=true) } else { kind }
   }
   if self.kinds.length() < 256 && path.length() <= 512 {
     self.kinds[path] = kind
@@ -105,8 +105,8 @@ async fn FileProbes::executable(
   // DirectoryEntry.is_dir excludes directory symlinks. Check the actual
   // type before attaching a suffix, even for entries in a directory scan.
   match self.kind(exe, purpose) {
-    Some(Regular) => true
-    Some(SymLink) => exists_as(exe) is (None | Some(Regular))
+    Found(Regular) => true
+    Found(SymLink) => exists_as(exe) is (None | Some(Regular))
     _ => false
   }
 }
@@ -260,11 +260,11 @@ async fn Host::candidate(
     return (path, full, "")
   }
   let exact = self.files.kind(full, purpose)
-  if exact is None {
+  if exact is CheckParent {
     let parent = @path.Path(full).dirname().to_string()
     match self.files.kind(parent, purpose, follow=true) {
-      Some(Regular) => raise @lib.NotDirectory
-      None => {
+      Found(Regular) => raise @lib.NotDirectory
+      MissingLeaf | CheckParent => {
         // No executable or shortcut can exist below an absent parent.
         if purpose is ConvertName(_) && !parent.is_empty() {
           self.files.absent = Some(parent + "\\")
@@ -274,14 +274,14 @@ async fn Host::candidate(
       _ => ()
     }
   }
-  if exact is Some(SymLink) && purpose is ReadMode {
+  if exact is Found(SymLink) && purpose is ReadMode {
     let target = @fs.realpath(full) catch {
       _ => raise unsupported("cannot resolve link target for -M")
     }
     let resolved = self.context.resolve(@utf8.encode(target), from=Windows)
     return (resolved, target, "")
   }
-  if exact is None && count > 0 && count <= 251 {
+  if exact is (MissingLeaf | CheckParent) && count > 0 && count <= 251 {
     fn suffixed(extension : String) -> String raise @lib.ConversionError {
       // Extended paths and DOS edge escapes depend on the final character.
       if full.length() < 256 && !path.dos_names {
@@ -298,10 +298,10 @@ async fn Host::candidate(
     }
     let link = suffixed(".lnk")
     let kind = self.files.kind(link, purpose)
-    if kind is Some(Regular) {
+    if kind is Found(Regular) {
       check_shortcut(link)
     }
-    if kind is Some(SymLink) && exists_as(link) is Some(Regular) {
+    if kind is Found(SymLink) && exists_as(link) is Some(Regular) {
       if purpose is ReadMode {
         let target = @fs.realpath(link)
         return (

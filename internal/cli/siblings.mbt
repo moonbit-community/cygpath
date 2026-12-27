@@ -62,6 +62,9 @@ async fn FileProbes::unchanged(self : FileProbes, path : String) -> Bool {
     return false
   }
   guard path.rev_find("\\") is Some(pos) && pos >= 2 else { return false }
+  if self.probes < ScanAfter && self.kinds.contains(path) {
+    return false
+  }
   let parent = path[:pos + 1]
   if self.parent[:] != parent {
     if self.probes >= ScanAfter {
@@ -71,9 +74,6 @@ async fn FileProbes::unchanged(self : FileProbes, path : String) -> Bool {
     self.probes = 0
   }
   if self.probes < ScanAfter {
-    if self.kinds.contains(path) {
-      return false
-    }
     self.probes += 1
     if self.probes == ScanAfter {
       let leaf = path[pos + 1:]

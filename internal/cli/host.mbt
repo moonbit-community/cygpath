@@ -42,12 +42,30 @@ async fn open_host(config : Config) -> Host {
 }
 
 ///|
-async fn exists_as(path : String, follow~ : Bool = true) -> @fs.FileKind? {
-  Some(@fs.kind(path, follow_symlink=follow)) catch {
-    @os_error.OsError(NotFound, ..) => None
+priv enum Probe {
+  Found(@fs.FileKind)
+  MissingLeaf
+  CheckParent
+}
+
+///|
+/// Windows distinguishes a missing final component (ERROR_FILE_NOT_FOUND)
+/// from an absent or invalid path. Other hosts can use ENOENT for both.
+async fn inspect_kind(path : String, follow~ : Bool) -> Probe {
+  Found(@fs.kind(path, follow_symlink=follow)) catch {
+    @os_error.OsError(NotFound, raw_code=2, ..) if windows => MissingLeaf
+    @os_error.OsError(NotFound, ..) => CheckParent
     @os_error.OsError(NotDirectory, ..) => raise @lib.NotDirectory
     @os_error.OsError(AccessDenied, ..) => raise fail_cli("Permission denied")
     _ => raise fail_cli("cannot inspect \{path.escape()}")
+  }
+}
+
+///|
+async fn exists_as(path : String, follow~ : Bool = true) -> @fs.FileKind? {
+  match inspect_kind(path, follow~) {
+    Found(kind) => Some(kind)
+    MissingLeaf | CheckParent => None
   }
 }
 

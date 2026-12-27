@@ -5,15 +5,15 @@ async test "metadata is live for reads and renewed between chunks" {
   let file = dir + "/sample"
   let cache = FileProbes::new()
   let conversion : Purpose = ConvertName(absolute=false)
-  assert_true(cache.kind(file, conversion) is None)
+  assert_true(cache.kind(file, conversion) is (MissingLeaf | CheckParent))
   @fs.write_text(file, "present")
-  assert_true(cache.kind(file, ReadInput) is Some(Regular))
-  assert_true(cache.kind(file, ReadMode) is Some(Regular))
+  assert_true(cache.kind(file, ReadInput) is Found(Regular))
+  assert_true(cache.kind(file, ReadMode) is Found(Regular))
   cache.reset()
-  assert_true(cache.kind(file, conversion) is Some(Regular))
+  assert_true(cache.kind(file, conversion) is Found(Regular))
   @fs.remove(file)
   cache.reset()
-  assert_true(cache.kind(file, conversion) is None)
+  assert_true(cache.kind(file, conversion) is (MissingLeaf | CheckParent))
 }
 
 ///|
