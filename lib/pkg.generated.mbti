@@ -37,6 +37,7 @@ pub fn Context::convert_bytes(Self, BytesView, from~ : InputSyntax, to~ : Output
 pub fn Context::convert_list(Self, String, from~ : InputSyntax, to~ : OutputFormat, absolute? : Bool, unix_prefix? : UnixPrefix, recognize_windows? : Bool) -> String raise ConversionError
 pub fn Context::drive_prefix(Self) -> Bytes
 pub fn Context::new(profile? : Profile, root? : String, drive_prefix? : String, drive_prefix_bytes? : Bytes, mounts? : Array[Mount], posix_cwd? : String, windows_cwd? : String, drive_cwds? : Map[String, String], drive_text_mode? : Bool, drive_dos_names? : Bool, drive_case? : MountCase, nt_null? : Bool) -> Self raise ConversionError
+pub fn Context::relative_name(Self, NativePath, suffix? : String) -> String? raise ConversionError
 pub fn Context::resolve(Self, BytesView, from~ : InputSyntax, absolute? : Bool) -> NativePath raise ConversionError
 pub fn Context::windows_to_posix_bytes(Self, String, absolute? : Bool, unix_prefix? : UnixPrefix) -> Bytes raise ConversionError
 pub fn Context::with_native_cwd(Self, String) -> Self raise ConversionError

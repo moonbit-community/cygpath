@@ -208,11 +208,7 @@ async fn Table::insert(self : Table, line : BytesView, system~ : Bool) -> Bool {
     return true
   }
   if target.find(b"/.") is Some(_) {
-    let host = Host::{
-      context: self.context(),
-      access: Offline,
-      files: FileProbes::new(),
-    }
+    let host = Host::new(self.context(), Offline)
     let original = host.checked_parents(target)
     target = host.context.convert_bytes(original, from=Posix, to=Posix)
   }

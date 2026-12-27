@@ -58,9 +58,8 @@ fn Host::use_filesystem(
 ) -> Bool {
   match self.access {
     Offline => false
-    Installed(_) => true
-    Local(_) =>
-      from == Windows || !name.has_prefix(b"/") || name.has_prefix(b"//")
+    Installed => true
+    Local => from == Windows || !name.has_prefix(b"/") || name.has_prefix(b"//")
   }
 }
 
@@ -192,13 +191,21 @@ async fn Host::candidate(
     return (resolved, target, "")
   }
   if exact is None && count > 0 && count <= 251 {
+    fn suffixed(extension : String) -> String raise @lib.ConversionError {
+      // Extended paths and DOS edge escapes depend on the final character.
+      if full.length() < 256 && !path.dos_names {
+        full + extension
+      } else {
+        path.windows_name(suffix=extension)
+      }
+    }
     if !(purpose is ReadMode) {
-      let exe = path.windows_name(suffix=".exe")
+      let exe = suffixed(".exe")
       if self.files.kind(exe, purpose, follow=true) is Some(Regular) {
         return (path, exe, ".exe")
       }
     }
-    let link = path.windows_name(suffix=".lnk")
+    let link = suffixed(".lnk")
     let kind = self.files.kind(link, purpose)
     if kind is Some(Regular) {
       check_shortcut(link)
@@ -259,16 +266,12 @@ async fn Host::entity(
     name.get(1) == Some(b':') {
     return finish(full)
   }
-  match self.access {
-    Local(cwd) | Installed(cwd) =>
-      if path.relative_to(cwd, suffix~) is Some(relative) {
-        let result = finish(relative)
-        if result.length() < 260 {
-          return result
-        }
-        return path.windows_name()
-      }
-    Offline => ()
+  if self.context.relative_name(path, suffix~) is Some(relative) {
+    let result = finish(relative)
+    if result.length() < 260 {
+      return result
+    }
+    return full
   }
   finish(full)
 }

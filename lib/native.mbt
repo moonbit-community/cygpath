@@ -98,6 +98,27 @@ pub fn NativePath::relative_to(
   suffix~ : String = "",
 ) -> String? raise ConversionError {
   let dir = check_absolute(encode_text(cwd), Windows, "windows_cwd", dots=true)
+  self.relative_key(dir, suffix)
+}
+
+///|
+/// Render the relative spelling using the already normalized working
+/// directory of this context, without parsing that directory on every call.
+pub fn Context::relative_name(
+  self : Context,
+  path : NativePath,
+  suffix~ : String = "",
+) -> String? raise ConversionError {
+  guard self.windows_cwd is Some(dir) else { return None }
+  path.relative_key(dir, suffix)
+}
+
+///|
+fn NativePath::relative_key(
+  self : NativePath,
+  dir : Bytes,
+  suffix : String,
+) -> String? raise ConversionError {
   if self.node != FileSystem || !matches(self.key, dir, self.case) {
     return None
   }

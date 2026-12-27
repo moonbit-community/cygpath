@@ -4,8 +4,8 @@ let windows : Bool = @path.sep == '\\'
 ///|
 priv enum Access {
   Offline
-  Local(String)
-  Installed(String)
+  Local
+  Installed
 }
 
 ///|
@@ -16,13 +16,14 @@ priv struct Host {
 }
 
 ///|
+fn Host::new(context : @lib.Context, access : Access) -> Host {
+  { context, access, files: FileProbes::new(), }
+}
+
+///|
 async fn open_host(config : Config) -> Host {
   if config.offline() || !windows {
-    return {
-      context: config.snapshot(),
-      access: Offline,
-      files: FileProbes::new(),
-    }
+    return Host::new(config.snapshot(), Offline)
   }
   guard @env.current_dir() is Some(cwd) else {
     raise fail_cli("cannot obtain Windows working directory")
@@ -33,10 +34,10 @@ async fn open_host(config : Config) -> Host {
   }
   if @env.get_env_var("CYGPATH_ROOT") is Some(dir) && !dir.is_empty() {
     let ctx = installation(dir, config.profile(), cwd, nt_null~)
-    return { context: ctx, access: Installed(cwd), files: FileProbes::new(), }
+    return Host::new(ctx, Installed)
   }
   let context = config.snapshot(windows_cwd=cwd, nt_null?).with_native_cwd(cwd)
-  { context, access: Local(cwd), files: FileProbes::new(), }
+  Host::new(context, Local)
 }
 
 ///|

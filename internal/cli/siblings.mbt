@@ -8,14 +8,17 @@ priv struct DirectoryNames {
 }
 
 ///|
-async fn DirectoryNames::read(parent : String) -> DirectoryNames? {
+async fn DirectoryNames::read(
+  parent : String,
+  limit~ : Int32 = 4096,
+) -> DirectoryNames? {
   let dir = @fs.opendir(parent)
   defer dir.close()
   let names = @hashset.HashSet([])
   let suffixes = @hashset.HashSet([])
   let mut ascii = true
   while dir.next(include_hidden=true) is Some(entry) {
-    if names.length() >= 4096 {
+    if names.length() >= limit {
       return None
     }
     let name = entry.name
@@ -73,7 +76,13 @@ async fn FileProbes::unchanged(self : FileProbes, path : String) -> Bool {
     }
     self.probes += 1
     if self.probes == ScanAfter {
-      self.siblings = DirectoryNames::read(self.parent) catch {
+      let leaf = path[pos + 1:]
+      let limit = if leaf.length() <= 8 && !leaf.contains(".") {
+        64
+      } else {
+        4096
+      }
+      self.siblings = DirectoryNames::read(self.parent, limit~) catch {
         @os_error.OsError(_, ..) => None
         e => raise e
       }
