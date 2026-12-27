@@ -322,3 +322,28 @@ test "an unrepresentable list result identifies the original member" {
     result is Err(@lib.ListEntryError(index=3, @lib.UnrepresentablePath(_))),
   )
 }
+
+///|
+test "known process links use explicit cwd and installation before dot removal" {
+  let ctx = @lib.Context::new(
+    root="C:/runtime",
+    posix_cwd="/cygdrive/d/work/sub",
+  )
+  assert_eq(
+    ctx.convert("/proc/self/cwd/../src", from=Posix, to=Mixed),
+    "D:/work/src",
+  )
+  assert_eq(
+    ctx.convert("/proc/self/root/etc", from=Posix, to=Windows),
+    "C:\\runtime\\etc",
+  )
+  assert_eq(
+    ctx.convert("/proc/self/root/proc/cygdrive/e/log", from=Posix, to=Mixed),
+    "E:/log",
+  )
+  let missing = @lib.Context::new(root="C:/runtime")
+  let result = Ok(missing.convert("/proc/self/cwd", from=Posix, to=Windows)) catch {
+    e => Err(e)
+  }
+  assert_true(result is Err(@lib.MissingContext(field="posix_cwd")))
+}

@@ -68,8 +68,30 @@ fn parse_page(value : String) -> Page? {
         Some(v) =>
           match v.to_uint() {
             0 | 65001 => Some(Utf8)
+            1 => Some(System("OEM"))
+            2 => Some(System("MAC"))
+            3 => Some(System("THREAD"))
             id => Some(Legacy(id))
           }
       }
+  }
+}
+
+///|
+/// Win32's small numeric selectors depend on machine or thread settings.
+/// Resolve the caller's explicit snapshot once, before processing a stream.
+fn Page::configured(self : Page) -> Page raise CommandError {
+  guard self is System(name) else { return self }
+  let key = "CYGPATH_\{name}_CP"
+  guard @env.get_env_var(key) is Some(value) && !value.is_empty() else {
+    return self
+  }
+  guard number(value, radix=10) is Some(id) && id > 3 && id <= 65535 else {
+    raise invalid("\{key} must name a concrete numeric code page")
+  }
+  if id == 65001 {
+    Utf8
+  } else {
+    Legacy(id.to_uint())
   }
 }

@@ -51,10 +51,14 @@ fn replace_separators(s : Bytes) -> Bytes {
 fn encode(value : Bytes, page : Page) -> Bytes raise CommandError {
   match page {
     Utf8 => value
-    System(name) =>
+    System(name) => {
+      if value.iter().all(b => b >= 32 && b < 127) {
+        return value
+      }
       raise unsupported(
-        "code page \{name} is not supported by the pure encoder",
+        "set CYGPATH_\{name}_CP to the Windows numeric code page for non-ASCII paths",
       )
+    }
     Legacy(id) => {
       let string = @utf8.decode(value, ignore_bom=false) catch {
         _ => raise fail_cli("invalid Windows name")

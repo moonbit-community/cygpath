@@ -37,10 +37,7 @@ fn is_device(name : BytesView) -> Bool {
     | b"console"
     | b"conin"
     | b"conout"
-    | b"kmsg"
-    | b"mem"
-    | b"port"
-    | b"kmem" => true
+    | b"port" => true
     [.. b"ttyS", .. n]
     | [.. b"cons", .. n]
     | [.. b"pty", .. n]
@@ -94,6 +91,7 @@ fn proc_node(tail : BytesView) -> Node raise ConversionError {
     | b"stat"
     | b"swaps"
     | b"uptime"
+    | b"net/if_inet6"
     | b"version" => Virtual(directory=false)
     [.. b"registry/", .. hive]
     | [.. b"registry32/", .. hive]
@@ -109,7 +107,6 @@ fn proc_node(tail : BytesView) -> Node raise ConversionError {
       }
     b"self"
     | b"mounts"
-    | b"net/if_inet6"
     | b"sysvipc/sem"
     | b"sysvipc/shm"
     | b"sysvipc/msg"
@@ -153,7 +150,8 @@ fn Context::classify(
 }
 
 ///|
-/// Substitute /proc/cygdrive as the path is traversed, before consuming "..".
+/// Expand runtime links before consuming "..". A PID or process image
+/// cannot be inferred from an installation root.
 /// Check virtual components when they are crossed, even if a later ".."
 /// removes them from the final spelling.
 fn Context::posix_key(
@@ -168,6 +166,29 @@ fn Context::posix_key(
   let parts : Array[BytesView] = []
   let mut hops = 0
   for part in components(path.tail) {
+    if path.root is PosixRoot && !parts.is_empty() && parts[0] == b"proc" {
+      let link = match parts[:] {
+        [_] if part == b"cygdrive" => Some(self.prefix)
+        [_, b"self"] if part == b"root" => Some(b"/")
+        [_, b"self"] if part == b"cwd" =>
+          Some(require_value(self.posix_cwd, "posix_cwd"))
+        _ => None
+      }
+      if link is Some(target) {
+        hops += 1
+        if hops > 10 {
+          raise TooManyLinks
+        }
+        if target.has_prefix(b"//") {
+          raise UnsupportedNamespace("UNC process directory")
+        }
+        parts.clear()
+        for piece in components(target) {
+          parts.push(piece)
+        }
+        continue
+      }
+    }
     if path.root is PosixRoot &&
       parts.length() >= 2 &&
       parts[0] is (b"proc" | b"dev") &&
@@ -191,18 +212,6 @@ fn Context::posix_key(
           raise PathNotFound
         }
         ignore(parts.pop())
-      }
-      b"cygdrive" if path.root is PosixRoot &&
-        parts.length() == 1 &&
-        parts[0] == b"proc" => {
-        hops += 1
-        if hops > 10 {
-          raise TooManyLinks
-        }
-        parts.clear()
-        for piece in components(self.prefix) {
-          parts.push(piece)
-        }
       }
       _ => parts.push(part)
     }

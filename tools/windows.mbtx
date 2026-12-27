@@ -35,6 +35,10 @@ async fn Suite::run(
       extra_env={
         "CYGPATH_ROOT": self.root,
         "CYGPATH_USER": "",
+        "CYGPATH_ANSI_CP": "1252",
+        "CYGPATH_OEM_CP": "437",
+        "CYGPATH_THREAD_CP": "1252",
+        "CYGPATH_MAC_CP": "10000",
         "LC_ALL": "C.UTF-8",
         "LANG": "C.UTF-8",
         "CYGWIN": "noglob",
@@ -183,7 +187,26 @@ async fn Suite::standard(self : Suite) -> Unit {
   for flags in ["-w", "-m", "-wr", "-wl", "-wC1252"] {
     self.compare([flags, "/dev/null", "/dev/zero", "/dev/random"])
   }
+  for flag in ["-w", "-m", "-M"] {
+    self.compare([
+      flag, "/proc/self/cwd", "/proc/self/cwd/data/tool", "/proc/self/root", "/proc/self/root/etc",
+      "/proc/net/if_inet6", "/dev/mem", "/dev/kmsg", "/dev/kmem",
+    ])
+  }
+  self.compare(["-f", "/proc/self/cwd/data/records"])
   self.compare(["-wp", "/dev/null:/etc/fstab:/dev/urandom"])
+  let names = [ for i in 0..<36 => "data/test-\{i}.txt" ]
+  names.append([
+    "data/file", "data/file.exe", "data/tool", "data/mixed.txt", "data/long.name",
+    "data/unknown",
+  ])
+  self.compare(["-wf-"], input=@utf8.encode(names.join("\n") + "\n"))
+  self.compare(
+    ["-wf-"],
+    input=@utf8.encode(names.join("\n") + "\ndata/file/child\ndata/tool\n"),
+    status=1,
+  )
+  self.compare(["-w", ..names])
   self.compare(["-d", "/dev/null"], status=2)
   self.compare(["-f", "/dev/null"])
   self.compare(["-f", "data/records"])
@@ -196,6 +219,13 @@ async fn Suite::standard(self : Suite) -> Unit {
   )
   self.compare(["-if-"], input=b"\nC:/one\x00hidden\nD:/two\n")
   self.compare(["-wf-"], input=b"data/\xff\ndata/\xed\xa0\xbd\xed\xb8\x80\n")
+  if @env.get_env_var("GITHUB_ACTIONS") == Some("true") {
+    // Hosted US Windows. These aliases still require a caller-supplied
+    // code page on installations with a different regional configuration.
+    for cp in ["ANSI", "OEM", "1", "2", "3"] {
+      self.compare(["-wC" + cp, "data/résumé東京"])
+    }
+  }
   self.compare(["-wC1252", "data/résumé€", "data/😀"])
   self.compare(["-mC932", "data/ソ", "data/日本語", "data/\u3099"])
   self.compare(["-wC936", "data/中文"])
@@ -341,7 +371,7 @@ fn main {
   @fs.mkdir(work + "/Text")
   @fs.write_text(work + "/space here/present", "file")
   @fs.write_text(work + "/Text/present", "file")
-  for name in ["file", "file.exe", "tool.exe", "MiXeD.txt"] {
+  for name in ["file", "file.exe", "tool.exe", "MiXeD.txt", "long.name.EXE"] {
     @fs.write_text(work + "/data/" + name, "empty")
   }
   @fs.write_text(work + "/data/records.exe", "C:/input\nD:/final\n")

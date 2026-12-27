@@ -199,6 +199,7 @@ fn Switches::finish(
   let root_local = flags.contains('r')
   if (per_record && self.file is None) ||
     (unix && win && !per_record) ||
+    (flags.contains('M') && (unix || win) && !per_record) ||
     (short && long) ||
     (root_local && (mixed || short || long)) ||
     ((short || long || root_local) && !win) {
@@ -233,7 +234,11 @@ fn Switches::finish(
     ignore_empty,
     mode: flags.contains('M'),
     style,
-    page: self.page,
+    page: if to == Posix {
+      Utf8
+    } else {
+      self.page.configured()
+    },
   }
   let input : Input = match (self.file, self.folder) {
     (Some(_), _) | (_, Some(_)) if !names.is_empty() =>

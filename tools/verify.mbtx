@@ -33,7 +33,14 @@ async fn Program::check(
       self.command,
       [..self.leading, ..args],
       cwd=self.work,
-      extra_env={ "CYGPATH_ROOT": "", "CYGPATH_USER": "" },
+      extra_env={
+        "CYGPATH_ROOT": "",
+        "CYGPATH_USER": "",
+        "CYGPATH_ANSI_CP": "1252",
+        "CYGPATH_OEM_CP": "437",
+        "CYGPATH_MAC_CP": "",
+        "CYGPATH_THREAD_CP": "1",
+      },
       stdin=FromFile(path),
       stdout=Collect,
       stderr=Collect,
@@ -151,6 +158,23 @@ async fn verify(cli : Program) -> Unit {
     input=@utf8.encode(
       "-wC1252 /cygdrive/c/é\n-mC932 /cygdrive/c/ソ\n-wC936 /cygdrive/c/中\n",
     ),
+  )
+  cli.check(["-wCANSI", "--root=C:/rt", "/café"], b"C:\\rt\\caf\xe9\n")
+  cli.check(["-mCOEM", "--root=C:/rt", "/café"], b"C:/rt/caf\x82\n")
+  cli.check(["-wC2", "--root=C:/rt", "/abc"], b"C:\\rt\\abc\n")
+  cli.check(
+    ["-wC2", "--root=C:/rt", "/café"],
+    b"",
+    status=1,
+    error=b"cygpath: unsupported-capability:",
+    partial=true,
+  )
+  cli.check(
+    ["-wC3", "--root=C:/rt", "/abc"],
+    b"",
+    status=1,
+    error=b"cygpath: invalid-options:",
+    partial=true,
   )
   cli.check(
     ["-wC29001", "--root=C:/rt", "abc"],
