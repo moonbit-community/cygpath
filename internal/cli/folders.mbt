@@ -71,6 +71,31 @@ fn folder_env(key : String) -> @path.Path? raise CommandError {
 }
 
 ///|
+async fn checked_folder(
+  dir : String,
+  to : @lib.OutputFormat,
+  flags~ : UInt32 = 0,
+  override_key? : String,
+) -> String? {
+  if exists_as(dir) is Some(Directory) {
+    if to == Posix {
+      let actual = @fs.realpath(dir) catch { _ => return Some(dir) }
+      if @path.Path(actual).equal(@path.Path(dir)) {
+        return Some(actual)
+      }
+    }
+    return Some(dir)
+  }
+  if override_key is Some(key) {
+    raise invalid("\{key} must name an existing directory")
+  }
+  if (flags & 0xc000) != 0 {
+    raise unsupported("cannot create or retrieve a missing Shell folder")
+  }
+  None
+}
+
+///|
 /// The caller may supply a redirected folder explicitly. Avoid returning
 /// conventional names for unverified locations, or creating missing folders.
 async fn DirectoryRequest::lookup(
@@ -85,7 +110,24 @@ async fn DirectoryRequest::lookup(
       n.to_uint()
     }
     Fixed(id) => id
-    Profiles => 40U
+    Profiles => {
+      if !windows {
+        raise unsupported("system-directory lookup requires a Windows host")
+      }
+      if folder_env("CYGPATH_PROFILES") is Some(profiles) {
+        return checked_folder(
+          profiles.to_string(),
+          to,
+          override_key="CYGPATH_PROFILES",
+        )
+      }
+      guard folder_env("PUBLIC") is Some(shared) else {
+        raise unsupported(
+          "profiles directory requires PUBLIC or CYGPATH_PROFILES",
+        )
+      }
+      return checked_folder(shared.dirname().to_string(), to)
+    }
   }
   guard number <= 65535 && folder_parts(number & 255) is Some((key, tail)) else {
     return None
@@ -94,44 +136,27 @@ async fn DirectoryRequest::lookup(
     raise unsupported("system-directory lookup requires a Windows host")
   }
   let id = number & 255
-  let dir = if self is Profiles {
-    guard folder_env("PUBLIC") is Some(shared) else {
-      raise unsupported("profiles directory requires PUBLIC")
-    }
-    shared.dirname().to_string()
-  } else if folder_env("CYGPATH_FOLDER_\{id}") is Some(redirected) {
-    redirected.to_string()
+  let redirect = "CYGPATH_FOLDER_\{id}"
+  if folder_env(redirect) is Some(redirected) {
+    return checked_folder(redirected.to_string(), to, override_key=redirect)
+  }
+  let base = if key == "SystemRoot" {
+    @path.Path(system_root())
   } else {
-    let base = if key == "SystemRoot" {
-      @path.Path(system_root())
-    } else {
-      guard folder_env(key) is Some(path) else {
-        raise unsupported(
-          "special folder requires \{key} or CYGPATH_FOLDER_\{id}",
-        )
-      }
-      path
+    guard folder_env(key) is Some(path) else {
+      raise unsupported(
+        "special folder requires \{key} or CYGPATH_FOLDER_\{id}",
+      )
     }
-    // GetSystemDirectory and the numeric Shell query differ in spelling.
-    if self is Fixed(37) && to != Posix {
-      base.join(@path.Path("system32")).to_string()
-    } else if tail.is_empty() {
-      base.to_string()
-    } else {
-      base.join(@path.Path(tail)).to_string()
-    }
+    path
   }
-  if exists_as(dir) is Some(Directory) {
-    if to == Posix {
-      let actual = @fs.realpath(dir) catch { _ => return Some(dir) }
-      if @path.Path(actual).equal(@path.Path(dir)) {
-        return Some(actual)
-      }
-    }
-    return Some(dir)
+  // GetSystemDirectory and the numeric Shell query differ in spelling.
+  let dir = if self is Fixed(37) && to != Posix {
+    base.join(@path.Path("system32")).to_string()
+  } else if tail.is_empty() {
+    base.to_string()
+  } else {
+    base.join(@path.Path(tail)).to_string()
   }
-  if (number & 0xc000) != 0 {
-    raise unsupported("cannot create or retrieve a missing Shell folder")
-  }
-  None
+  checked_folder(dir, to, flags=number)
 }

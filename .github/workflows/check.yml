@@ -33,7 +33,7 @@ jobs:
       - run: moon info
       - run: git diff --exit-code -- '*.mbti'
       - run: moon fmt --check
-      - run: moon fmt --check tools/verify.mbtx tools/windows.mbtx tools/bench.mbtx tools/pack.mbtx
+      - run: moon fmt --check tools/verify.mbtx tools/windows.mbtx tools/bench.mbtx tools/bench_windows.mbtx tools/pack.mbtx
       - run: moon build --target wasm --release --deny-warn
       - run: moon build --target native --release --deny-warn
       - name: Exercise both executables as child processes

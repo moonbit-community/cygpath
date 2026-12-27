@@ -1,0 +1,269 @@
+----
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/bench",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
+  "moonbitlang/core/path",
+}
+----
+
+///|
+/// Measure installed commands on the same Windows machine. Only the
+/// benchmark launches the reference executable. Do not include an initial
+/// registry download or the harness reading back output in elapsed time.
+struct Runner {
+  label : String
+  program : String
+  before : Array[String]
+  dir : String
+  env : Map[String, String]
+}
+
+///|
+#derive(Eq)
+struct Observation {
+  status : Int32
+  output : Bytes
+  error : Bytes
+}
+
+///|
+async fn Runner::invoke(
+  self : Runner,
+  args : Array[String],
+) -> (Observation, Int32) {
+  let full = [..self.before, ..args]
+  let input = self.dir + "/input.dat"
+  let output = self.dir + "/output.dat"
+  let start = @bench.monotonic_clock_start()
+  let p = @async.with_timeout(60000, async fn() {
+    @process.run(
+      self.program,
+      full,
+      cwd=self.dir,
+      extra_env=self.env,
+      stdin=FromFile(input),
+      stdout=ToFile(output),
+      stderr=Collect,
+      accepted_exit_code=_ => true,
+    )
+  })
+  let micros = @bench.monotonic_clock_end(start).to_int()
+  (
+    {
+      status: p.exit_code,
+      output: @fs.read_binary(output),
+      error: p.stderr_binary(),
+    },
+    micros,
+  )
+}
+
+///|
+async fn measure(
+  runners : Array[Runner],
+  name : String,
+  args : Array[String],
+  count : Int32,
+  line : (Int32) -> String,
+) -> Unit {
+  let input = @buffer.Buffer()
+  if count > 1 {
+    for i in 0..<count {
+      input.write_bytesview(@utf8.encode(line(i) + "\n"))
+    }
+  }
+  @fs.write_binary(runners[0].dir + "/input.dat", input.to_bytes())
+  let (reference, _) = runners[0].invoke(args)
+  if reference.status != 0 ||
+    !reference.error.is_empty() ||
+    reference.output.iter().filter(c => c == b'\n').count() != count {
+    fail(
+      "Reference failed for \{name}, exit \{reference.status}, stderr \{reference.error[:160]}",
+    )
+  }
+  let trials = if count == 1 { 15 } else { 7 }
+  let times : Array[Array[Int32]] = Array::makei(runners.length(), _ => [])
+  // The first round warms each executable. Rotate subsequent runs, and
+  // validate every invocation, including the timed ones.
+  for round in 0..<=trials {
+    for index in 0..<runners.length() {
+      let j = (round + index) % runners.length()
+      let runner = runners[j]
+      let (got, micros) = runner.invoke(args)
+      if got != reference {
+        fail(
+          "\{runner.label} differs from the reference for \{name}, exit \{got.status}, stderr \{got.error[:160]}",
+        )
+      }
+      if round > 0 {
+        times[j].push(micros)
+      }
+    }
+  }
+  for i, runner in runners {
+    let t = times[i]
+    t.sort()
+    println(
+      "RESULT \{name} \{count} \{runner.label} median_us=\{t[trials/2]} samples_us=\{t.map(v=>v.to_string()).join(",")}",
+    )
+  }
+}
+
+///|
+fn main {
+  let args = @env.args()
+  guard @path.sep == '\\' &&
+    (args.length() == 4 || args.length() == 5) &&
+    args[1] is ("cygwin" | "msys2") else {
+    fail(
+      "On Windows set ORACLE_ROOT and pass PROFILE WASM EXE [cli/cygpath@version]",
+    )
+  }
+  let profile = args[1]
+  let cygwin = profile == "cygwin"
+  guard @env.get_env_var("ORACLE_ROOT") is Some(runtime) &&
+    @path.Path(runtime).is_absolute() else {
+    fail("Set ORACLE_ROOT to the absolute installation directory")
+  }
+  let root = runtime.trim_end(chars="\\/").to_owned()
+  let dir = @fs.tmpdir(prefix="cli-compare")
+  defer @fs.remove(dir, recursive=true)
+  let env = {
+    "CYGPATH_ROOT": root,
+    "CYGPATH_USER": "",
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "CYGWIN": "noglob",
+    "MSYS": "noglob",
+    "MSYS2_ARG_CONV_EXCL": "*",
+  }
+  let before = if cygwin { [] } else { ["--profile=msys2"] }
+  let common : Runner = {
+    label: "official",
+    program: root +
+    (if cygwin { "/bin/cygpath.exe" } else { "/usr/bin/cygpath.exe" }),
+    before: [],
+    env,
+    dir,
+  }
+  let native = {
+    ..common,
+    label: "native",
+    program: @fs.realpath(args[3]),
+    before,
+  }
+  let wasm = {
+    ..common,
+    label: "wasm",
+    program: "moonrun",
+    before: [@fs.realpath(args[2]), "--", ..before],
+  }
+  let runs = [common, native, wasm]
+  if args.length() == 5 {
+    let package_name = args[4]
+    guard package_name.has_prefix("cli/cygpath@") else {
+      fail("Expected cli/cygpath@version")
+    }
+    ignore(@process.run("moonx", [package_name, "-V"], cwd=dir))
+    runs.push({
+      ..common,
+      label: "moonx",
+      program: "moonx",
+      before: [package_name, ..before],
+    })
+  }
+  @fs.write_binary(dir + "/input.dat", b"")
+  for r in runs {
+    let (v, _) = r.invoke(["-V"])
+    if v.status != 0 {
+      fail("Cannot start \{r.label}")
+    }
+    println("VERSION \{r.label} \{v.status} \{@utf8.decode(v.output).trim()}")
+  }
+  if @fs.exists("C:/cygpath-bench-missing") {
+    fail(
+      "The missing-parent case requires C:/cygpath-bench-missing to be absent",
+    )
+  }
+  let drive = if cygwin { "/cygdrive/c" } else { "/c" }
+  let arg = "C:\\Users\\developer\\project\\src\\module.mbt"
+  measure(runs, "one-to-unix", ["-u", arg], 1, _ => "")
+  measure(runs, "one-to-win", ["-w", "/usr/bin/sh"], 1, _ => "")
+  measure(runs, "drive", ["-uf-"], 20000, i => {
+    "C:\\Users\\developer\\project\\src\\m\{i}.mbt"
+  })
+  measure(runs, "list", ["-upf-"], 10000, i => {
+    "C:\\work\\src;C:\\sdk\\bin;;D:\\data\\m\{i};E:/SDK"
+  })
+  measure(runs, "missing", ["-wf-"], 5000, i => {
+    "\{drive}/cygpath-bench-missing/src/file\{i}.mbt"
+  })
+  measure(runs, "existing", ["-mf-"], 5000, i => {
+    if i % 2 == 0 {
+      "/etc/fstab"
+    } else {
+      "/usr/bin/sh"
+    }
+  })
+  measure(runs, "cp936", ["-mC936", "-f", "-"], 3000, i => {
+    "\{drive}/cygpath-bench-missing/北京文件/\{i}.txt"
+  })
+  @fs.mkdir(dir + "/data")
+  measure(runs, "empty-dir", ["-wf-"], 2000, i => "data/missing\{i}.mbt")
+  for i in 0..<1200 {
+    @fs.write_binary(dir + "/data/p\{i}.mbt", b"test\n")
+    @fs.write_binary(dir + "/data/tool\{i}.exe", b"test\n")
+  }
+  measure(runs, "many-existing", ["-mf-"], 1200, i => "data/p\{i}.mbt")
+  measure(runs, "many-exe", ["-wf-"], 1200, i => "data/tool\{i}")
+  measure(runs, "many-other", ["-wf-"], 1200, i => "data/missing\{i}.mbt")
+  measure(runs, "mixed-dir", ["-mf-"], 1200, i => {
+    if i % 4 == 0 {
+      "data/p\{i}.mbt"
+    } else if i % 4 == 1 {
+      "data/tool\{i}"
+    } else if i % 4 == 2 {
+      "data/gone\{i}.txt"
+    } else {
+      "data/tool\{i}.exe"
+    }
+  })
+  measure(runs, "no-ext", ["-wf-"], 1200, i => "data/doc\{i}")
+  measure(runs, "real-exe", ["-wf-"], 1200, i => "data/tool\{i}.exe")
+  @fs.mkdir(dir + "/Long Folder Name")
+  @fs.write_text(dir + "/Long Folder Name/file.txt", "text")
+  measure(runs, "suffix-reused", ["-mf-"], 5000, i => "data/tool\{i%16}")
+  measure(runs, "mode-reused", ["-Mf-"], 1000, i => "data/p\{i%16}.mbt")
+  measure(runs, "mode-many", ["-Mf-"], 1200, i => "data/p\{i}.mbt")
+  measure(runs, "short-reused", ["-df-"], 500, _ => "Long Folder Name/file.txt")
+  measure(runs, "long-reused", ["-wlf-"], 500, _ => "LONGFO~1/FILE.TXT")
+  measure(runs, "win-list", ["-wpf-"], 1000, i => {
+    "/bin/sh:/etc/fstab:data/p\{i}.mbt:data/tool\{i%16}"
+  })
+  measure(runs, "fromfile", ["-w", "-f", "input.dat"], 5000, i => {
+    "\{drive}/cygpath-bench-missing/src/file\{i}.mbt"
+  })
+  measure(runs, "real-subdirs", ["-wf-"], 1200, i => "data/absent\{i}/file.txt")
+  measure(runs, "etc-hosts", ["-wf-"], 500, _ => "/etc/hosts")
+  measure(runs, "list-unique", ["-upf-"], 10000, i => {
+    "C:\\work\\\{i};C:\\sdk\\\{i};;D:\\data\\m\{i};E:/SDK/\{i}"
+  })
+  measure(runs, "drive-large", ["-uf-"], 100000, i => {
+    "C:\\Users\\developer\\project\\src\\m\{i}.mbt"
+  })
+  measure(runs, "list-large", ["-upf-"], 100000, i => {
+    "C:\\work\\\{i};C:\\sdk\\\{i};;D:\\data\\m\{i};E:/SDK/\{i}"
+  })
+  measure(runs, "existing-large", ["-mf-"], 50000, i => {
+    if i % 2 == 0 {
+      "/etc/fstab"
+    } else {
+      "/usr/bin/sh"
+    }
+  })
+}

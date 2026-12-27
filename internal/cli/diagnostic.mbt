@@ -1,18 +1,18 @@
 ///|
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 ///|
 let usage =
   #|Usage: cygpath [OPTION]... NAME...
   #|       cygpath [OPTION]... -f FILE [-o]
-  #|       cygpath [OPTION]... (-W|-S|-F ID)
+  #|       cygpath [OPTION]... (-D|-H|-O|-P|-W|-S|-F ID)
   #|Run cygpath --help for options.
 
 ///|
 let help =
   #|Usage: cygpath [OPTION]... NAME...
   #|       cygpath [OPTION]... -f FILE [-o]
-  #|       cygpath [OPTION]... (-W|-S|-F ID)
+  #|       cygpath [OPTION]... (-D|-H|-O|-P|-W|-S|-F ID)
   #|
   #|Convert between Windows and Cygwin or MSYS2 names.
   #|
@@ -24,7 +24,7 @@ let help =
   #|  -p, --path              convert each operand as a PATH list
   #|  -U, --proc-cygdrive     use /proc/cygdrive for unmapped drives
   #|  -r, --root-local        prepend the extended prefix to a Windows name
-  #|  -C, --codepage CP       UTF8 or a numeric Windows output code page
+  #|  -C, --codepage CP       UTF8, ANSI, OEM or a numeric Windows code page
   #|  -f, --file FILE         read records from FILE, or - for stdin
   #|  -o, --option            allow option records in -f input
   #|  -i, --ignore            ignore missing or empty names
@@ -42,17 +42,23 @@ let help =
   #|
   #|  -M, --mode              report mount mode
   #|  -d, --dos               request Windows short names
-  #|  -s, --short-name        retain existing short names with -w or -m
+  #|  -s, --short-name        request verified 8.3 names with -w or -m
   #|  -l, --long-name         look up stored names with -w or -m
   #|  -W, --windir            Windows directory
   #|  -S, --sysdir            Windows system directory
-  #|  -F, --folder ID         select a supported fixed Windows folder
+  #|  -D, --desktop           desktop directory
+  #|  -H, --homeroot          parent of user profiles
+  #|  -O, --mydocs            documents directory
+  #|  -P, --smprograms        Start Menu programs
+  #|  -A, --allusers          select the shared folder for -D, -O or -P
+  #|  -F, --folder ID         query a Windows folder by numeric CSIDL
   #|  -h, --help              display this help
   #|  -V, --version           display version
   #|
   #|On Windows, set CYGPATH_ROOT to select an installed runtime or use explicit
-  #|mappings. Shell folders, new 8.3 aliases, ANSI/OEM discovery and real handle
-  #|operations require host APIs and report an error when unavailable.
+  #|mappings. Set CYGPATH_FOLDER_<decimal ID> for redirected folders. Supply
+  #|CYGPATH_ANSI_CP or CYGPATH_OEM_CP for non-ASCII names with ANSI or OEM.
+  #|Closing handles and reading arbitrary Shell or registry state are unsupported.
 
 ///|
 priv suberror CommandError {

@@ -5,6 +5,7 @@ import {
   "moonbitlang/core/async/process",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
+  "moonbitlang/core/path",
 }
 ----
 
@@ -36,6 +37,9 @@ async fn Program::check(
       extra_env={
         "CYGPATH_ROOT": "",
         "CYGPATH_USER": "",
+        "CYGPATH_FOLDER_5": self.work,
+        "CYGPATH_FOLDER_16": self.work + "/missing-desktop",
+        "CYGPATH_PROFILES": self.work,
         "CYGPATH_ANSI_CP": "1252",
         "CYGPATH_OEM_CP": "437",
         "CYGPATH_MAC_CP": "",
@@ -68,7 +72,7 @@ async fn Program::check(
 
 ///|
 async fn verify(cli : Program) -> Unit {
-  cli.check(["-V"], b"cygpath (MoonBit) 0.3.0\nProfiles: cygwin, msys2\n")
+  cli.check(["-V"], b"cygpath (MoonBit) 0.4.0\nProfiles: cygwin, msys2\n")
   cli.check(["--help", "--bad"], b"Usage: cygpath", partial=true)
   cli.check(
     ["--unknown", "-h"],
@@ -78,6 +82,23 @@ async fn verify(cli : Program) -> Unit {
   )
   cli.check(["-u", "-w", "x"], b"", status=1, error=b"Usage:", partial=true)
   cli.check(["-i", "-tbad"], b"")
+  cli.check(["-wM", "file"], b"", status=1, error=b"Usage:", partial=true)
+  cli.check(["-Mu", "file"], b"", status=1, error=b"Usage:", partial=true)
+  if @path.sep == '\\' {
+    let expected = @utf8.encode(
+      @path.Path(cli.work).normalize().to_string() + "\n",
+    )
+    for query in ["-wO", "-wF5", "-wH"] {
+      cli.check([query], expected)
+    }
+    cli.check(
+      ["-wD"],
+      b"",
+      status=1,
+      error=b"cygpath: invalid-options:",
+      partial=true,
+    )
+  }
   cli.check(["-iu", "", "C:/valid", ""], b"/cygdrive/c/valid\n")
   cli.check(
     ["-u", "C:/valid", "", "D:/never"],
@@ -204,8 +225,8 @@ async fn verify(cli : Program) -> Unit {
   )
   cli.check(
     ["-uf-"],
-    b"/cygdrive/c/demo\n".repeat(5000),
-    input=b"C:/demo\r\n".repeat(5000),
+    b"/cygdrive/c/demo\n".repeat(15000),
+    input=b"C:/demo\r\n".repeat(15000),
   )
   cli.check(
     ["-of-"],
