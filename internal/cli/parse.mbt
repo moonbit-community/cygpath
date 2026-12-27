@@ -235,7 +235,7 @@ fn Switches::finish(
     (Some(_), _) | (_, Some(_)) if !names.is_empty() =>
       raise usage_error(ignore_empty)
     (Some(path), _) => File(path, options=per_record)
-    (_, Some(req)) => Folder(req.id())
+    (_, Some(req)) => Folder(req)
     _ if names.is_empty() => raise usage_error(ignore_empty)
     _ => Arguments(names)
   }

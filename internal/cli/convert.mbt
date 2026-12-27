@@ -86,8 +86,11 @@ priv struct Session {
 }
 
 ///|
-async fn Session::query_folder(self : Session, id : UInt32) -> Unit {
-  guard folder(id) is Some(path) else {
+async fn Session::query_folder(
+  self : Session,
+  request : DirectoryRequest,
+) -> Unit {
+  guard request.lookup(self.options.to) is Some(path) else {
     self.output.warning(b"cygpath: failed to retrieve special folder path")
     return
   }

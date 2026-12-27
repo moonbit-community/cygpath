@@ -52,7 +52,11 @@ async fn system_root() -> String {
 }
 
 ///|
-async fn folder(id : UInt32) -> String? {
+async fn DirectoryRequest::lookup(
+  self : DirectoryRequest,
+  to : @lib.OutputFormat,
+) -> String? {
+  let id = self.id()
   if id > 65535 {
     return None
   }
@@ -60,10 +64,12 @@ async fn folder(id : UInt32) -> String? {
     1 | 3 | 4 | 10 | 12 | 15 | 17 | 18 | 49 | 50..<=52 | 60 | 61 | 63..<=255 =>
       return None
     0x24 => ""
+    // GetSystemDirectory and the fixed Shell folder report different case.
+    0x25 if self is Fixed(_) && to != Posix => "\\system32"
     0x25 => "\\System32"
     0x29 => "\\SysWOW64"
     0x14 => "\\Fonts"
-    0x38 => "\\Resources"
+    0x38 => "\\resources"
     _ => raise unsupported("shell folder lookup requires Windows Shell APIs")
   }
   if !windows {

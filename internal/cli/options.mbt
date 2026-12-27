@@ -23,7 +23,7 @@ priv struct Options {
 priv enum Input {
   Arguments(Array[Bytes])
   File(String, options~ : Bool)
-  Folder(UInt32)
+  Folder(DirectoryRequest)
 }
 
 ///|

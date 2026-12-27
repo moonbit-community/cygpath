@@ -60,15 +60,18 @@ async fn Host::checked_parents(self : Host, name : BytesView) -> Bytes {
             Some(Directory) => ()
             _ => raise @lib.NotDirectory
           }
-          if exists_as(native, follow=false) is Some(SymLink) {
+          // An alias or junction anywhere above this component can change
+          // the directory we return to. Keep the POSIX mount when the
+          // actual native spelling agrees.
+          let real = @fs.realpath(native)
+          if !@path.Path(real).equal(@path.Path(native)) {
             links += 1
             if links > 10 {
               raise @lib.TooManyLinks
             }
-            let real = @fs.realpath(native)
             let target = self.context.windows_to_posix_bytes(real)
             path = target + path[start - 1:].to_owned()
-            start = target.length() + 1
+            start = target.length() + 3
             continue
           }
         }
@@ -175,6 +178,11 @@ async fn Host::entity(
       }
     Offline => ()
   }
+  if from == Posix &&
+    (name == b".." || name.has_suffix(b"/..")) &&
+    !full.has_suffix("\\") {
+    return full + "\\"
+  }
   full
 }
 
@@ -188,7 +196,22 @@ async fn Host::mode(
     raise @lib.PathNotFound
   }
   if self.use_filesystem(name, from) {
-    let (path, _, _) = self.candidate(name, from, ReadMode)
+    let (path, full, _) = self.candidate(name, from, ReadMode)
+    if path.node == FileSystem {
+      // A native alias in a parent can leave the selected text mount,
+      // including when the final leaf does not exist yet.
+      let parent = @path.Path(full).dirname()
+      let actual = Some(@fs.realpath(parent.to_string())) catch {
+        @os_error.OsError(NotFound, ..) => None
+        @os_error.OsError(NotDirectory, ..) => raise @lib.NotDirectory
+        e => raise e
+      }
+      if actual is Some(dir) && !parent.equal(@path.Path(dir)) {
+        let leaf = @path.Path(full).basename().to_owned()
+        let physical = @path.Path(dir).join(@path.Path(leaf)).to_string()
+        return self.context.resolve(@utf8.encode(physical), from=Windows).text_mode
+      }
+    }
     return path.text_mode
   }
   if name == self.context.drive_prefix() {

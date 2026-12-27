@@ -37,6 +37,9 @@ async fn Suite::run(
         "CYGPATH_USER": "",
         "LC_ALL": "C.UTF-8",
         "LANG": "C.UTF-8",
+        "CYGWIN": "noglob",
+        "MSYS": "noglob",
+        "MSYS2_ARG_CONV_EXCL": "*",
       },
       stdin=FromFile(self.work + "/stdin.dat"),
       stdout=Collect,
@@ -113,6 +116,10 @@ async fn Suite::standard(self : Suite) -> Unit {
   self.compare(["-u", "--", "-f", "-a", "C:/ok"])
   self.compare(["-u", "C:/ok", "", "C:/never"], status=1)
   self.compare(["-iu", "", "C:/valid", ""])
+  self.compare(
+    ["-uf-"],
+    input=b"\\\\?\\C:\\path\n\\\\?\\UNC\\server\\share\\file\n",
+  )
   self.compare(["-u", "C:/\uF0FF", "C:/caf\uF0C3\uF0A9", "D:/\uF03A"])
   self.compare([
     "-w", "/", "/bin", "/usr/bin", "/usr/lib", "/etc", "/bin/sh", "/usr/bin/sh",
@@ -129,6 +136,12 @@ async fn Suite::standard(self : Suite) -> Unit {
   self.compare(["-m", "/dev/tty", "/dev/ptmx", "/proc/version", "/proc/uptime"])
   self.compare(["-wr", "/bin/sh"])
   self.compare(["-am", ".", "./data", "data/../file", "data\\tool", "../unused"])
+  self.compare([
+    "-m", ".", "..", "data/..", "data/nested/..", "data/.", "data/", "data/../file",
+  ])
+  self.compare([
+    "-am", ".", "..", "data/..", "data/nested/..", "data/.", "data/", "data/../file",
+  ])
   self.compare([
     "--type=mixed", "data/../file", "data/tool", "data/file", "data",
   ])
@@ -178,7 +191,8 @@ async fn Suite::standard(self : Suite) -> Unit {
   self.compare(["-ws", "data/absent.txt"], status=2)
   for
     flag in [
-      "-W", "-US", "-F044", "--folder=0x25", "-F0x14", "-F0x29", "-F0x38",
+      "-W", "-US", "-F044", "--folder=0x25", "-F0x14", "-F0x29", "-F0x38", "-wS",
+      "-wW", "-mF0x38", "-mF0x25",
     ] {
     self.compare([flag])
   }
@@ -194,12 +208,17 @@ async fn Suite::custom(self : Suite) -> Unit {
   let dir = self.work
     .replace_all(old="\\", new="/")
     .replace_all(old=" ", new="\\040")
+  let physical = @fs.realpath(self.work)
+    .replace_all(old="\\", new="/")
+    .replace_all(old=" ", new="\\040")
+  println("Testing mounts under \{dir} and \{physical}")
   let rows = [
     "\{dir}/data /devtree ntfs binary,posix=0",
     "\{dir}/space\\040here /area ntfs text,posix=0",
     "\{dir}/data/nested /devtree/local ntfs binary",
     "/area /cached none bind",
     "\{dir}/Dostree /dosfiles ntfs binary,dos",
+    "\{physical}/Text /known ntfs text,posix=0",
     "none /vol cygdrive binary,posix=0",
   ]
   @fs.write_binary(file, saved + @utf8.encode("\n" + rows.join("\n") + "\n"))
@@ -222,6 +241,14 @@ async fn Suite::custom(self : Suite) -> Unit {
     "-M", "/devtree/absent", "/area/tmp", "/cached/tmp", "/vol/c/random",
   ])
   self.compare(["-f", "/devtree/records"])
+  self.compare([
+    "-M", "/area", "/area/present", "/area/missing", "/cached", "/cached/present",
+    "/known", "/known/present", "/known/missing",
+  ])
+  self.compare([
+    "-w", "/area/present", "/area/missing", "/known/present", "/known/missing",
+  ])
+  self.compare(["-m", "/devtree/../etc", "/known/../etc"])
 }
 
 ///|
@@ -258,6 +285,9 @@ fn main {
   @fs.mkdir(work + "/data/nested", recursive=true)
   @fs.mkdir(work + "/space here")
   @fs.mkdir(work + "/Dostree")
+  @fs.mkdir(work + "/Text")
+  @fs.write_text(work + "/space here/present", "file")
+  @fs.write_text(work + "/Text/present", "file")
   for name in ["file", "file.exe", "tool.exe", "MiXeD.txt"] {
     @fs.write_text(work + "/data/" + name, "empty")
   }
