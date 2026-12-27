@@ -33,3 +33,23 @@ async test "probing a possible file link leaves the stream cursor untouched" {
   inspect_input(input, file)
   assert_eq(input.read_all(), payload)
 }
+
+///|
+async test "stock network mappings reject custom mounts, forged targets and trailing data" {
+  if !windows {
+    return
+  }
+  let root = @fs.tmpdir(prefix="stock")
+  defer @fs.remove(root, recursive=true)
+  @fs.mkdir(root + "/etc")
+  let file = root + "/etc/hosts"
+  let marker = system_etc_marker(
+    system_root() + "\\System32\\drivers\\etc\\hosts",
+  )
+  @fs.write_binary(file, marker + b"trailing")
+  assert_true(system_etc_link(root, file, "hosts") is None)
+  @fs.write_binary(file, system_etc_marker("D:\\unrelated\\hosts"))
+  assert_true(system_etc_link(root, file, "hosts") is None)
+  @fs.write_binary(root + "/hosts", marker)
+  assert_true(system_etc_link(root, root + "/hosts", "hosts") is None)
+}

@@ -58,7 +58,7 @@ fn Host::use_filesystem(
 ) -> Bool {
   match self.access {
     Offline => false
-    Installed => true
+    Installed(_, _) => true
     Local => from == Windows || !name.has_prefix(b"/") || name.has_prefix(b"//")
   }
 }
@@ -160,6 +160,14 @@ async fn Host::candidate(
   let count = path.basename_bytes()
   if count > 255 {
     raise @lib.PathTooLong
+  }
+  if purpose is ConvertName(_) &&
+    from == Posix &&
+    self.access is Installed(Cygwin, root) &&
+    name
+    is (b"/etc/hosts" | b"/etc/networks" | b"/etc/services" | b"/etc/protocol") &&
+    system_etc_link(root, full, @utf8.decode(name[5:])) is Some(target) {
+    return (path, target, "")
   }
   if purpose is ConvertName(_) &&
     (

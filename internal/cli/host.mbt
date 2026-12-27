@@ -5,7 +5,7 @@ let windows : Bool = @path.sep == '\\'
 priv enum Access {
   Offline
   Local
-  Installed
+  Installed(@lib.Profile, String)
 }
 
 ///|
@@ -33,8 +33,9 @@ async fn open_host(config : Config) -> Host {
     _ => None
   }
   if @env.get_env_var("CYGPATH_ROOT") is Some(dir) && !dir.is_empty() {
-    let ctx = installation(dir, config.profile(), cwd, nt_null~)
-    return Host::new(ctx, Installed)
+    let profile = config.profile()
+    let ctx = installation(dir, profile, cwd, nt_null~)
+    return Host::new(ctx, Installed(profile, dir))
   }
   let context = config.snapshot(windows_cwd=cwd, nt_null?).with_native_cwd(cwd)
   Host::new(context, Local)

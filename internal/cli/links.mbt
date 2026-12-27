@@ -61,3 +61,46 @@ async fn check_shortcut(name : String) -> Unit {
   defer file.close()
   inspect_input(file, name)
 }
+
+///|
+/// Compare the complete marker with the trusted, independently constructed
+/// target. Never use a filename supplied by the contents of a regular file.
+fn system_etc_marker(target : String) -> Bytes {
+  let expected = @buffer.from_bytes(b"!<symlink>\xff\xfe")
+  expected.write_string_utf16le("/proc/cygdrive/")
+  expected.write_string_utf16le(target[:1].to_lower())
+  expected.write_string_utf16le(
+    target[2:].to_owned().replace_all(old="\\", new="/"),
+  )
+  expected.write_uint16_le(0)
+  expected.to_bytes()
+}
+
+///|
+/// Default Cygwin installations expose a few Windows network databases
+/// through /etc. Only display these verified conventional paths. Input
+/// files always retain the stricter attribute checks in inspect_input.
+async fn system_etc_link(
+  root : String,
+  full : String,
+  leaf : String,
+) -> String? {
+  let expected = @path.Path(root).join(@path.Path("etc")).join(@path.Path(leaf))
+  if !expected.equal(@path.Path(full)) ||
+    exists_as(full, follow=false) != Some(Regular) {
+    return None
+  }
+  let dir = system_root()
+  guard dir.get(1) == Some(':') else { return None }
+  let target = dir + "\\System32\\drivers\\etc\\" + leaf
+  let marker = system_etc_marker(target)
+  let input = @fs.open(full, mode=ReadOnly)
+  defer input.close()
+  if input.kind() == Regular &&
+    input.size() == marker.length().to_int64() &&
+    input.read_exactly(marker.length()) == marker &&
+    exists_as(target) is Some(Regular) {
+    return Some(target)
+  }
+  None
+}

@@ -138,6 +138,11 @@ async fn Suite::standard(self : Suite) -> Unit {
     "/bin/cygpath",
   ])
   self.compare(["-m", "/dev/tty", "/dev/ptmx", "/proc/version", "/proc/uptime"])
+  for flag in ["-w", "-m", "-aw"] {
+    self.compare([
+      flag, "/etc/hosts", "/etc/networks", "/etc/protocol", "/etc/services", "/etc/resolv.conf",
+    ])
+  }
   self.compare(["-wr", "/bin/sh"])
   for flags in ["-m", "-am"] {
     self.compare([
@@ -207,6 +212,15 @@ async fn Suite::standard(self : Suite) -> Unit {
     status=1,
   )
   self.compare(["-w", ..names])
+  let series = @utf8.encode(names.join("\n") + "\n")
+  self.compare(["-mf-"], input=series.repeat(95))
+  self.compare(
+    ["-wf-"],
+    input=series + b"data/file/no-child\ndata/tool\ndata/file/another\n",
+    status=1,
+  )
+  self.compare(["-wp", "/etc/hosts:/usr/bin/sh:/etc/services"])
+
   self.compare(["-d", "/dev/null"], status=2)
   self.compare(["-f", "/dev/null"])
   self.compare(["-f", "data/records"])
