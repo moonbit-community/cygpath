@@ -16,22 +16,22 @@ async test "Windows encodings agree with installed NLS files for BMP scalars" {
   }
   let input = text.to_string()
   let mut checked = 0
-  for
-    id in [
-      437, 720, 737, 775, 850, 852, 855, 857, 858, 860, 861, 862, 863, 864, 865,
-      866, 869, 874, 932, 936, 949, 950, 1250, 1251, 1252, 1253, 1254, 1255, 1256,
-      1257, 1258, 1361, 20932, 20936, 20949, 28591, 28592, 28593, 28594, 28595, 28596,
-      28597, 28598, 28599, 28605,
-    ] {
-    let file = "\{dir}c_\{id}.nls"
-    if !@fs.exists(file) {
+  for filename in @fs.readdir(dir) {
+    guard filename.to_lower() is [.. "c_", .. digits, .. ".nls"] else {
       continue
     }
-    let data = @fs.read_binary(file)
+    let id = @string.parse_int(digits) catch { _ => continue }
+    if id > 29000 {
+      continue
+    }
+    let actual = @encoding.encode(input, id) catch {
+      Unsupported => continue
+      e => raise e
+    }
+    let data = @fs.read_binary(dir + filename)
     let size = data[4].to_int()
     assert_true(size == 1 || size == 2)
     let offset = data.length() - 65536 * size
-    let actual = @encoding.encode(input, id)
     let mut at = 0
     for unit in input.code_units() {
       let i = offset + unit.to_int() * size

@@ -160,7 +160,7 @@ async fn Session::record(
         for name in names {
           self.operand(name)
         }
-      Folder(id) => self.query_folder(id)
+      Folder(request) => self.query_folder(request)
       File(_) => raise usage_error(false)
     }
   } else {

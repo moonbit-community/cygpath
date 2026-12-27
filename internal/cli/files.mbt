@@ -102,11 +102,28 @@ async fn Host::candidate(
   if path.node != FileSystem {
     return (path, full, "")
   }
+  let directory = full.has_suffix("\\") ||
+    (from == Posix && name.has_suffix(b"/."))
+  if directory {
+    let lookup = if full.has_suffix(":\\") {
+      full
+    } else {
+      full.trim_end(chars="\\").to_owned()
+    }
+    match exists_as(lookup) {
+      Some(Directory) | None => return (path, full, "")
+      _ => raise @lib.NotDirectory
+    }
+  }
   let count = path.basename_bytes()
   if count > 255 {
     raise @lib.PathTooLong
   }
   let exact = exists_as(full, follow=false)
+  if exact is None &&
+    exists_as(@path.Path(full).dirname().to_string()) is Some(Regular) {
+    raise @lib.NotDirectory
+  }
   if exact is Some(SymLink) && purpose is ReadMode {
     let target = @fs.realpath(full) catch {
       _ => raise unsupported("cannot resolve link target for -M")
@@ -161,29 +178,41 @@ async fn Host::entity(
     }
     return full
   }
-  if absolute ||
-    name.has_prefix(b"/") ||
-    name.has_prefix(b"\\") ||
-    name.get(1) == Some(b':') ||
-    path.node != FileSystem {
+  if path.node != FileSystem {
     return full
+  }
+  if absolute {
+    if full.has_suffix("\\") && !full.has_suffix(":\\") {
+      return full[:full.length() - 1].to_owned()
+    }
+    return full
+  }
+  let directory = from == Posix &&
+    (name == b".." || name.has_suffix(b"/.") || name.has_suffix(b"/.."))
+  fn finish(s : String) -> String {
+    if directory && !s.has_suffix("\\") {
+      s + "\\"
+    } else {
+      s
+    }
+  }
+  if name.has_prefix(b"/") ||
+    name.has_prefix(b"\\") ||
+    name.get(1) == Some(b':') {
+    return finish(full)
   }
   match self.access {
     Local(cwd) | Installed(cwd) =>
       if path.relative_to(cwd, suffix~) is Some(relative) {
-        if relative.length() < 260 {
-          return relative
+        let result = finish(relative)
+        if result.length() < 260 {
+          return result
         }
         return path.windows_name()
       }
     Offline => ()
   }
-  if from == Posix &&
-    (name == b".." || name.has_suffix(b"/..")) &&
-    !full.has_suffix("\\") {
-    return full + "\\"
-  }
-  full
+  finish(full)
 }
 
 ///|

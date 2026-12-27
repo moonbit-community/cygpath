@@ -15,6 +15,7 @@ import {
 
 import {
   "moonbitlang/core/async",
+  "moonbitlang/core/string",
 } for "wbtest"
 
 supported_targets = "wasm+native"

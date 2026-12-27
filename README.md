@@ -5,6 +5,9 @@ program. The CLI runs on Wasm through `moonx` and builds as a Native
 executable. The conversion library has no filesystem access. Neither uses
 a shell, a foreign binding or an installed `cygpath` executable.
 
+On a machine with an older registry index, run `moonx cli/cygpath@latest -V`
+once to refresh it. You can then omit the version selector.
+
 ```sh
 moonx cli/cygpath -u 'C:\Users\Ada\file.txt'
 # /cygdrive/c/Users/Ada/file.txt

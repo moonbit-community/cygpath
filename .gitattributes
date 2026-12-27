@@ -1,3 +1,5 @@
-# Keep byte-exact text fixtures and source consistent on every checkout.
 * text=auto eol=lf
-*.bin -text
+internal/encoding/pages.mbt linguist-generated=true
+internal/encoding/indic.mbt linguist-generated=true
+internal/encoding/gb_ranges.mbt linguist-generated=true
+lib/uppercase.mbt linguist-generated=true

@@ -135,6 +135,22 @@ async fn Suite::standard(self : Suite) -> Unit {
   ])
   self.compare(["-m", "/dev/tty", "/dev/ptmx", "/proc/version", "/proc/uptime"])
   self.compare(["-wr", "/bin/sh"])
+  for flags in ["-m", "-am"] {
+    self.compare([
+      flags,
+      "/",
+      "/etc/",
+      "/usr/bin/",
+      drive + "/",
+      drive,
+      "/etc/.",
+      "missing-dir/",
+    ])
+    self.compare([flags, "C:", "C:child", "C:/work/log", "data\\tool"])
+  }
+  self.compare(["-w", "data/file/"], status=1)
+  self.compare(["-w", "data/file/."], status=1)
+  self.compare(["-M", "data/file/no-child", "data/file", "data/absent", ""])
   self.compare(["-am", ".", "./data", "data/../file", "data\\tool", "../unused"])
   self.compare([
     "-m", ".", "..", "data/..", "data/nested/..", "data/.", "data/", "data/../file",

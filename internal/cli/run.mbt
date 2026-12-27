@@ -11,7 +11,7 @@ async fn execute(args : ArrayView[String], output : Output) -> Unit {
       for name in names {
         session.operand(name)
       }
-    Folder(id) => session.query_folder(id)
+    Folder(request) => session.query_folder(request)
     File("-", options~) => session.stream(@stdio.stdin, "stdin", options)
     File(path, options~) =>
       if session.host.open_input(path) is Some(file) {

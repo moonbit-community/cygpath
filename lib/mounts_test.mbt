@@ -130,3 +130,30 @@ test "relative filesystem suffix is rendered before escaping edge dots" {
   assert_eq(file.relative_to("E:/tree", suffix=".exe"), Some("plain..exe"))
   assert_true(file.relative_to("E:/tr") is None)
 }
+
+///|
+/// The MSYS2 ancestry pass compares unrelated prefixes as equal. A generic
+/// longest-prefix search picks a different entry for this mount table.
+test "nested MSYS2 mounts preserve runtime ordering among unrelated aliases" {
+  let entries = [
+    @lib.Mount::new("/bin", "C:/runtime/usr/bin"),
+    @lib.Mount::new("/src", "D:/workspace/tree"),
+    @lib.Mount::new("/src/cache", "D:/workspace/remote"),
+    @lib.Mount::new("/first", "D:/workspace/shared"),
+    @lib.Mount::new("/second", "D:/workspace/shared"),
+    @lib.Mount::new("/third", "D:/workspace/shared/other"),
+    @lib.Mount::new("/Case", "D:/workspace/Fold"),
+  ]
+  let cyg = @lib.Context::new(root="C:/runtime", mounts=entries)
+  let msys = @lib.Context::new(root="C:/runtime", profile=Msys2, mounts=entries)
+  let path = "/src/cache/file"
+  assert_eq(cyg.convert(path, from=Posix, to=Mixed), "D:/workspace/remote/file")
+  assert_eq(
+    msys.convert(path, from=Posix, to=Mixed),
+    "D:/workspace/tree/cache/file",
+  )
+  assert_eq(
+    msys.convert("D:/workspace/remote/file", from=Windows, to=Posix),
+    path,
+  )
+}

@@ -254,3 +254,58 @@ test "a Windows cwd is narrowed only for POSIX output" {
     assert_true(found is None)
   }
 }
+
+///|
+test "invalid UTF-8 prefixes round trip as individual narrow filename bytes" {
+  let ctx = @lib.Context::new()
+  for i in 128..<256 {
+    let name : Bytes = [i.to_byte()]
+    let original = b"/cygdrive/g/" + name
+    let win = ctx.convert_bytes(original, from=Posix, to=Windows)
+    assert_eq(ctx.convert_bytes(win, from=Windows, to=Posix), original)
+    let err = Some(ctx.convert_bytes(b"C:/" + name, from=Windows, to=Posix)) catch {
+      @lib.InvalidPath(offset=3, ..) => None
+      e => raise e
+    }
+    assert_true(err is None)
+  }
+  for
+    tail in [b"\xc0\xaf", b"\xe0\x80", b"\xf0\x8f\x80\x80", b"\xf4\x90\x80\x80"] {
+    let original = b"/cygdrive/g/" + tail
+    let win = ctx.convert_bytes(original, from=Posix, to=Mixed)
+    assert_eq(ctx.convert_bytes(win, from=Windows, to=Posix), original)
+  }
+}
+
+///|
+test "directory suffixes and virtual boundaries survive mount selection" {
+  let ctx = @lib.Context::new(
+    root="C:/runtime",
+    posix_cwd="/proc",
+    nt_null=false,
+  )
+  assert_eq(ctx.convert("C:/runtime/", from=Windows, to=Posix), "//")
+  assert_eq(ctx.convert("C:/runtime/lib/.", from=Windows, to=Posix), "/lib/")
+  assert_eq(
+    ctx.convert("D:/a/../b/", from=Windows, to=Posix, unix_prefix=ProcCygdrive),
+    "/proc/cygdrive/d/b/",
+  )
+  assert_eq(ctx.convert("version", from=Posix, to=Windows), "version")
+  assert_eq(ctx.convert("/proc/net/", from=Posix, to=Windows), "/proc/net\\")
+  assert_true(
+    (Ok(ctx.convert("/dev/null", from=Posix, to=Windows)) catch { e => Err(e) })
+    is Err(@lib.NoSuchDeviceOrAddress),
+  )
+  assert_true(
+    (Ok(ctx.convert("/proc/version/.", from=Posix, to=Mixed)) catch {
+      e => Err(e)
+    })
+    is Err(@lib.NotDirectory),
+  )
+  assert_true(
+    (Ok(ctx.convert("/cygdrive/not-drive", from=Posix, to=Mixed)) catch {
+      e => Err(e)
+    })
+    is Err(@lib.InvalidDrivePrefix),
+  )
+}

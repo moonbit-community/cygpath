@@ -42,12 +42,16 @@ async fn Program::check(
   })
   let out = result.stdout_binary()
   let err = result.stderr_binary()
-  if status != result.exit_code ||
-    (if partial {
-      !out.has_prefix(expected) || !err.has_prefix(error)
+  fn matches(actual : Bytes, pattern : Bytes) -> Bool {
+    if partial && !pattern.is_empty() {
+      actual.has_prefix(pattern)
     } else {
-      out != expected || err != error
-    }) {
+      actual == pattern
+    }
+  }
+  if status != result.exit_code ||
+    !matches(out, expected) ||
+    !matches(err, error) {
     fail(
       "\{self.command} \{args.join(" ")} got \{result.exit_code} stdout=\{out[:out.length().min(160)]} stderr=\{err[:err.length().min(240)]}, expected \{status} stdout=\{expected[:expected.length().min(160)]} stderr=\{error[:error.length().min(240)]}",
     )
