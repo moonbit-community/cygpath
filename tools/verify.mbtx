@@ -183,6 +183,13 @@ async fn verify(cli : Program) -> Unit {
     error=b"cygpath: unsupported-capability:",
     partial=true,
   )
+  cli.check(
+    ["-upf-"],
+    b"/cygdrive/c/first\n",
+    input=b"C:/first\nC:/second;D:/bad/\xff\nC:/never\n",
+    status=1,
+    error=b"cygpath: invalid-encoding: invalid UTF-8 in \"stdin\" at line 2\n",
+  )
   cli.check(["-uf-"], b"", input=b"")
   cli.check(
     ["-uf-", "--from=posix"],

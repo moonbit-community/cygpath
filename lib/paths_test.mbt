@@ -347,3 +347,29 @@ test "known process links use explicit cwd and installation before dot removal" 
   }
   assert_true(result is Err(@lib.MissingContext(field="posix_cwd")))
 }
+
+///|
+test "streaming POSIX output commits only fully converted paths" {
+  let ctx = @lib.Context::new(root="C:/env")
+  let sink = @buffer.Buffer()
+  for
+    path in [
+      b"C:\\env\\bin", b"D:/a/../b/", b"c:/env/", b"\\\\srv\\share\\other",
+    ] {
+    let before = sink.to_bytes()
+    let expected = ctx.convert_bytes(path, from=Windows, to=Posix)
+    ctx.append_posix(sink, path, from=Windows)
+    assert_eq(sink.to_bytes(), before + expected)
+  }
+  let committed = sink.to_bytes()
+  for bad in [b"", b"C:/bad\x00name", b"D:/bad/\xff", b"//?/bad", b"relative"] {
+    let rejected = try {
+      ctx.append_posix(sink, bad, from=Windows, absolute=true)
+      false
+    } catch {
+      _ => true
+    }
+    assert_true(rejected)
+    assert_eq(sink.to_bytes(), committed)
+  }
+}

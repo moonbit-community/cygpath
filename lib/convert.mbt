@@ -28,36 +28,9 @@ pub fn Context::convert_bytes(
   windows_input~ : WindowsInput = Path,
 ) -> Bytes raise ConversionError {
   if to == Posix {
-    if path.is_empty() {
-      raise EmptyPath
-    }
-    if path.find(b"\x00") is Some(offset) {
-      raise InvalidPath(reason="NUL", offset~)
-    }
-    if from == Windows {
-      return self.to_posix(
-        path,
-        absolute~,
-        prefix=unix_prefix,
-        kind=windows_input,
-      )
-    }
-    let parsed = parse(path, Posix)
-    if parsed.root is Relative && !absolute {
-      return relative_key(parsed)
-    }
-    let full = if parsed.root is Relative {
-      parse(joined(require_value(self.posix_cwd, "posix_cwd"), path), Posix)
-    } else {
-      parsed
-    }
-    let key = self.posix_key(full)
-    let node = self.classify(key)
-    if node is (Virtual(directory=false) | NullDevice) &&
-      (full.spelling.has_suffix(b"/") || full.spelling.has_suffix(b"/.")) {
-      raise NotDirectory
-    }
-    return terminated(key, full.spelling.has_suffix(b"/"))
+    let out = @buffer.Buffer(capacity=path.length() + 16)
+    self.append_posix(out, path, from~, absolute~, unix_prefix~, windows_input~)
+    return out.to_bytes()
   }
   let mapped = self.resolve(path, from~, absolute~)
   let (value, units) = mapped.render(mixed=to == Mixed)
@@ -165,4 +138,49 @@ pub fn Context::convert_list(
     }
   }
   result.to_string()
+}
+
+///|
+/// Append one POSIX path without a delimiter. Failure leaves the buffer
+/// unchanged, so callers can share a destination across a stream of names.
+pub fn Context::append_posix(
+  self : Context,
+  out : @buffer.Buffer,
+  path : BytesView,
+  from~ : InputSyntax,
+  absolute~ : Bool = false,
+  unix_prefix~ : UnixPrefix = Configured,
+  windows_input~ : WindowsInput = Path,
+) -> Unit raise ConversionError {
+  if path.is_empty() {
+    raise EmptyPath
+  }
+  if path.find(b"\x00") is Some(offset) {
+    raise InvalidPath(reason="NUL", offset~)
+  }
+  if from == Windows {
+    return self.append_windows_as_posix(
+      out,
+      path,
+      absolute~,
+      prefix=unix_prefix,
+      kind=windows_input,
+    )
+  }
+  let parsed = parse(path, Posix)
+  if parsed.root is Relative && !absolute {
+    return out.write_bytesview(relative_key(parsed))
+  }
+  let full = if parsed.root is Relative {
+    parse(joined(require_value(self.posix_cwd, "posix_cwd"), path), Posix)
+  } else {
+    parsed
+  }
+  let key = self.posix_key(full)
+  let node = self.classify(key)
+  if node is (Virtual(directory=false) | NullDevice) &&
+    (full.spelling.has_suffix(b"/") || full.spelling.has_suffix(b"/.")) {
+    raise NotDirectory
+  }
+  out.write_bytesview(terminated(key, full.spelling.has_suffix(b"/")))
 }

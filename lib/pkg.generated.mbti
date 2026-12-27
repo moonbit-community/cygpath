@@ -2,6 +2,7 @@
 package "cli/cygpath/lib"
 
 import {
+  "moonbitlang/core/buffer",
   "moonbitlang/core/debug",
 }
 
@@ -29,6 +30,7 @@ pub(all) suberror ConversionError {
 
 // Types and methods
 type Context
+pub fn Context::append_posix(Self, @buffer.Buffer, BytesView, from~ : InputSyntax, absolute? : Bool, unix_prefix? : UnixPrefix, windows_input? : WindowsInput) -> Unit raise ConversionError
 pub fn Context::bind_source(Self, BytesView) -> NativePath raise ConversionError
 pub fn Context::convert(Self, String, from~ : InputSyntax, to~ : OutputFormat, absolute? : Bool, unix_prefix? : UnixPrefix) -> String raise ConversionError
 pub fn Context::convert_bytes(Self, BytesView, from~ : InputSyntax, to~ : OutputFormat, absolute? : Bool, unix_prefix? : UnixPrefix, windows_input? : WindowsInput) -> Bytes raise ConversionError

@@ -93,25 +93,26 @@ fn drive_key(path : BytesView) -> Bytes? {
 }
 
 ///|
-fn Context::to_posix(
+fn Context::append_windows_as_posix(
   self : Context,
+  out : @buffer.Buffer,
   path : BytesView,
   absolute~ : Bool,
   prefix~ : UnixPrefix,
   kind~ : WindowsInput,
-) -> Bytes raise ConversionError {
+) -> Unit raise ConversionError {
   let (key, slash_end, directory, unc) = if drive_key(path) is Some(key) {
     (key, false, false, None)
   } else {
     let input = if kind == Argument { wide_operand(path) } else { narrow(path) }
     if input.has_prefix(b"/") && !input.has_prefix(b"//") {
-      return slashify(input)
+      return out.write_bytesview(slashify(input))
     }
     let parsed = parse(input, Windows)
     match parsed.root {
-      Relative if !absolute => return parsed.spelling
+      Relative if !absolute => return out.write_bytesview(parsed.spelling)
       DriveRelative(_) if !absolute && !parsed.tail.is_empty() =>
-        return parsed.spelling
+        return out.write_bytesview(parsed.spelling)
       _ => ()
     }
     let absolute_path = self.absolute_windows(parsed, posix=true)
@@ -142,20 +143,27 @@ fn Context::to_posix(
         slash_end &&
         mount.posix == b"/" &&
         self.profile == Cygwin {
-        return b"//"
+        return out.write_bytesview(b"//")
       }
-      return terminated(
-        joined(mount.posix, rest),
-        if rest.is_empty() {
-          slash_end
-        } else {
-          directory
-        },
-      )
+      out.write_bytesview(mount.posix)
+      if rest.is_empty() {
+        if slash_end && mount.posix != b"/" {
+          out.write_byte(b'/')
+        }
+      } else {
+        if mount.posix != b"/" {
+          out.write_byte(b'/')
+        }
+        out.write_bytesview(rest)
+        if directory {
+          out.write_byte(b'/')
+        }
+      }
+      return
     }
   }
   if unc is Some(spelling) {
-    return spelling
+    return out.write_bytesview(spelling)
   }
   let d = key[0]
   let base = if prefix == ProcCygdrive {
@@ -164,7 +172,6 @@ fn Context::to_posix(
     self.prefix
   }
   let suffix = key[3:]
-  let out = @buffer.Buffer(capacity=base.length() + suffix.length() + 3)
   out.write_bytesview(base)
   if base != b"/" {
     out.write_byte(b'/')
@@ -177,7 +184,6 @@ fn Context::to_posix(
   if slash_end || (directory && !suffix.is_empty()) {
     out.write_byte(b'/')
   }
-  out.to_bytes()
 }
 
 ///|
@@ -193,7 +199,7 @@ pub fn Context::with_native_cwd(
     "windows_cwd",
     dots=true,
   )
-  let posix = self.to_posix(win, absolute=false, prefix=Configured, kind=Path)
+  let posix = self.convert_bytes(win, from=Windows, to=Posix)
   {
     ..self,
     windows_cwd: Some(win),

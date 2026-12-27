@@ -72,14 +72,26 @@ async fn Host::convert(
       Posix
     },
   )
-  let result = @buffer.Buffer()
+  let result = @buffer.Buffer(capacity=operand.length() + 32)
   let mut first = true
   for (_, name) in syntax.members(operand, to=opts.to) {
     if !first {
       result.write_byte(if opts.to == Posix { b':' } else { b';' })
     }
     first = false
-    if !name.is_empty() {
+    if name.is_empty() {
+      continue
+    }
+    if opts.to == Posix {
+      self.context.append_posix(
+        result,
+        name,
+        from=syntax,
+        absolute=opts.absolute,
+        unix_prefix=opts.prefix,
+        windows_input=ListMember,
+      )
+    } else {
       result.write_bytesview(self.one(name, opts))
     }
   }
@@ -112,7 +124,12 @@ async fn Session::query_folder(
 }
 
 ///|
-async fn Session::operand(self : Session, name : BytesView) -> Unit {
+async fn Session::operand(
+  self : Session,
+  name : BytesView,
+  future? : @async.Task[Bytes],
+) -> Unit {
+  let mut pending = future
   let opts = self.options
   if !opts.mode && name.is_empty() {
     if opts.ignore_empty {
@@ -128,6 +145,19 @@ async fn Session::operand(self : Session, name : BytesView) -> Unit {
         self.output.line(
           name.to_owned() + (if mode { b": text" } else { b": binary" }),
         )
+      } else if opts.to == Posix && !opts.list {
+        self.host.context.append_posix(
+          self.output.pending,
+          name,
+          from=opts.from.unwrap_or(Windows),
+          absolute=opts.absolute,
+          unix_prefix=opts.prefix,
+          windows_input=Argument,
+        )
+        self.output.end_line()
+      } else if pending is Some(task) {
+        pending = None
+        self.output.line(task.wait())
       } else {
         self.output.line(self.host.convert(name, opts))
       }
@@ -190,8 +220,18 @@ async fn Session::stream(
   try {
     while reader.read_into(input.mut_view()) is n && n > 0 {
       let chunk = Bytes::from_array(input[:n])
-      for record in records.feed(chunk) {
-        self.record(record, per_record)
+      let opts = self.options
+      if !per_record &&
+        !opts.mode &&
+        !opts.list &&
+        opts.to != Posix &&
+        opts.style is Plain &&
+        !(self.host.access is Offline) {
+        self.local_batch(records, chunk)
+      } else {
+        for record in records.feed(chunk) {
+          self.record(record, per_record)
+        }
       }
       self.host.files.reset()
       self.output.flush()

@@ -25,6 +25,11 @@ async fn Output::flush(self : Output) -> Unit {
 ///|
 async fn Output::line(self : Output, bytes : BytesView) -> Unit {
   self.pending.write_bytesview(bytes)
+  self.end_line()
+}
+
+///|
+async fn Output::end_line(self : Output) -> Unit {
   self.pending.write_byte(10)
   if self.pending.length() >= 32768 {
     self.flush()
