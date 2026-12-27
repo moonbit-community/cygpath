@@ -51,7 +51,7 @@ test "candidate components are bounded DOS names" {
 async test "directory snapshots never infer aliases, suffix case or link types" {
   let dir = @fs.tmpdir(prefix="siblings")
   defer @fs.remove(dir, recursive=true)
-  let empty = DirectoryNames::read(dir).unwrap()
+  let empty = DirectoryNames::read(dir)
   assert_true(empty.unchanged("tool"))
   for
     name in [
@@ -60,7 +60,7 @@ async test "directory snapshots never infer aliases, suffix case or link types" 
     ] {
     @fs.write_text(dir + "/" + name, "")
   }
-  let listing = DirectoryNames::read(dir).unwrap()
+  let listing = DirectoryNames::read(dir)
   assert_true(listing.unchanged(".config"))
   assert_true(listing.unchanged("exact.mbt"))
   assert_true(listing.unchanged("missing.mbt"))
@@ -71,7 +71,21 @@ async test "directory snapshots never infer aliases, suffix case or link types" 
     assert_false(listing.unchanged(name))
   }
   @fs.write_text(dir + "/中文.exe", "")
-  assert_false(DirectoryNames::read(dir).unwrap().unchanged("missing.mbt"))
+  assert_false(DirectoryNames::read(dir).unchanged("missing.mbt"))
+}
+
+///|
+async test "partial listings prove hits but never misses" {
+  let dir = @fs.tmpdir(prefix="partial")
+  defer @fs.remove(dir, recursive=true)
+  for leaf in ["one.mbt", "two.mbt", "six.mbt"] {
+    @fs.write_text(dir + "/" + leaf, "")
+  }
+  let partial = DirectoryNames::read(dir, budget=24)
+  let hits = ["one.mbt", "two.mbt", "six.mbt"].filter(s => partial.unchanged(s))
+  assert_eq(hits.length(), 1)
+  assert_false(partial.unchanged("missing.mbt"))
+  assert_false(DirectoryNames::read(dir, budget=0).unchanged("missing.mbt"))
 }
 
 ///|

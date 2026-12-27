@@ -227,12 +227,23 @@ async fn Suite::standard(self : Suite) -> Unit {
     status=1,
   )
   self.compare(["-w", ..names])
+  let misses = [ for i in 0..<320 => "data/q\{i}" ]
+  self.compare(
+    ["-wf-"],
+    input=@utf8.encode(
+      [..misses, "data/file", "data/tool", "data/q0"].join("\n") + "\n",
+    ),
+  )
   if @env.get_env_var("GITHUB_ACTIONS") == Some("true") {
     let links = [
       "data/broken", "data/external", "data/directory", "data/subdir", "data/target",
     ]
     self.compare(["-w", ..links])
     self.compare(["-aw", ..links])
+    self.compare(
+      ["-wf-"],
+      input=@utf8.encode([..misses, "data/target", ..links].join("\n") + "\n"),
+    )
     self.compare(
       ["-wf-"],
       input=@utf8.encode([..names, ..links].join("\n") + "\n"),

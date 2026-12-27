@@ -115,6 +115,44 @@ async fn measure(
 }
 
 ///|
+/// Hold the 1,200 requests fixed as the directory grows. Time only the
+/// commands, with equal numbers of source and executable files already present.
+async fn directory_cases(
+  runs : Array[Runner],
+  previous_pairs : Int32,
+  pairs : Int32,
+) -> Unit {
+  let label = if previous_pairs == 0 {
+    ""
+  } else {
+    "-" + (pairs * 2).to_string()
+  }
+  let dir = runs[0].dir
+  for i in previous_pairs..<pairs {
+    @fs.write_binary(dir + "/data/p\{i}.mbt", b"test\n")
+    @fs.write_binary(dir + "/data/tool\{i}.exe", b"test\n")
+  }
+  measure(runs, "many-existing" + label, ["-mf-"], 1200, i => "data/p\{i}.mbt")
+  measure(runs, "many-exe" + label, ["-wf-"], 1200, i => "data/tool\{i}")
+  measure(runs, "many-other" + label, ["-wf-"], 1200, i => {
+    "data/missing\{i}.mbt"
+  })
+  measure(runs, "mixed-dir" + label, ["-mf-"], 1200, i => {
+    if i % 4 == 0 {
+      "data/p\{i}.mbt"
+    } else if i % 4 == 1 {
+      "data/tool\{i}"
+    } else if i % 4 == 2 {
+      "data/gone\{i}.txt"
+    } else {
+      "data/tool\{i}.exe"
+    }
+  })
+  measure(runs, "no-ext" + label, ["-wf-"], 1200, i => "data/doc\{i}")
+  measure(runs, "real-exe" + label, ["-wf-"], 1200, i => "data/tool\{i}.exe")
+}
+
+///|
 fn main {
   let args = @env.args()
   guard @path.sep == '\\' &&
@@ -215,26 +253,7 @@ fn main {
   })
   @fs.mkdir(dir + "/data")
   measure(runs, "empty-dir", ["-wf-"], 2000, i => "data/missing\{i}.mbt")
-  for i in 0..<1200 {
-    @fs.write_binary(dir + "/data/p\{i}.mbt", b"test\n")
-    @fs.write_binary(dir + "/data/tool\{i}.exe", b"test\n")
-  }
-  measure(runs, "many-existing", ["-mf-"], 1200, i => "data/p\{i}.mbt")
-  measure(runs, "many-exe", ["-wf-"], 1200, i => "data/tool\{i}")
-  measure(runs, "many-other", ["-wf-"], 1200, i => "data/missing\{i}.mbt")
-  measure(runs, "mixed-dir", ["-mf-"], 1200, i => {
-    if i % 4 == 0 {
-      "data/p\{i}.mbt"
-    } else if i % 4 == 1 {
-      "data/tool\{i}"
-    } else if i % 4 == 2 {
-      "data/gone\{i}.txt"
-    } else {
-      "data/tool\{i}.exe"
-    }
-  })
-  measure(runs, "no-ext", ["-wf-"], 1200, i => "data/doc\{i}")
-  measure(runs, "real-exe", ["-wf-"], 1200, i => "data/tool\{i}.exe")
+  directory_cases(runs, 0, 1200)
   @fs.mkdir(dir + "/Long Folder Name")
   @fs.write_text(dir + "/Long Folder Name/file.txt", "text")
   measure(runs, "suffix-reused", ["-mf-"], 5000, i => "data/tool\{i%16}")
@@ -266,4 +285,7 @@ fn main {
       "/usr/bin/sh"
     }
   })
+  measure(runs, "negative-reused", ["-wf-"], 3000, i => "data/doc\{i%16}")
+  directory_cases(runs, 1200, 2500)
+  directory_cases(runs, 2500, 6000)
 }

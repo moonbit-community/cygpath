@@ -162,7 +162,7 @@ See [behavior and verification](https://github.com/moonbit-community/cygpath/blo
 The maintained module is `cli/cygpath` starting at `0.3.0`.
 `ZSeanYves/cygpath` is deprecated. Update scripts to `moonx cli/cygpath`
 and replace the old dependency and import path with `cli/cygpath` and
-`cli/cygpath/lib`. Pin `moonx cli/cygpath@0.4.0` for reproducible runs.
+`cli/cygpath/lib`. Pin `moonx cli/cygpath@0.4.1` for reproducible runs.
 
 The library API changed. Pass a `String` to `convert` or a `BytesView` to
 `convert_bytes`. Use `Mount::from_bytes` for raw fields, `Context::resolve`

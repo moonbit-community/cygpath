@@ -24,6 +24,7 @@ priv struct FileProbes {
   mut parent : String
   mut probes : Int32
   mut siblings : DirectoryNames?
+  mut misses_only : Bool
 }
 
 ///|
@@ -36,6 +37,7 @@ fn FileProbes::new() -> FileProbes {
     parent: "",
     probes: 0,
     siblings: None,
+    misses_only: true,
   }
 }
 
@@ -44,6 +46,7 @@ fn FileProbes::reset(self : FileProbes) -> Unit {
   self.absent = None
   self.probes = 0
   self.siblings = None
+  self.misses_only = true
   self.kinds.clear()
   self.spellings.clear()
   self.mode_parent = None
@@ -67,11 +70,25 @@ async fn FileProbes::kind(
   purpose : Purpose,
   follow~ : Bool = false,
 ) -> Probe {
-  guard purpose is ConvertName(_) else { return inspect_kind(path, follow~) }
+  match purpose {
+    ConvertName(_) => self.cached_kind(path, follow~)
+    ReadInput | ReadMode => inspect_kind(path, follow~)
+  }
+}
+
+///|
+async fn FileProbes::cached_kind(
+  self : FileProbes,
+  path : String,
+  follow~ : Bool = false,
+) -> Probe {
   if self.kinds.get(path) is Some(kind) {
     return kind
   }
   let kind = inspect_kind(path, follow=false)
+  if !(kind is MissingLeaf) {
+    self.misses_only = false
+  }
   if kind is Found(SymLink) {
     return if follow { inspect_kind(path, follow=true) } else { kind }
   }
@@ -264,7 +281,7 @@ async fn Host::candidate(
   if purpose is ConvertName(_) &&
     (
       (self.files.absent is Some(prefix) && full.has_prefix(prefix)) ||
-      self.files.unchanged(full)
+      self.files.unchanged(full, plain=!path.dos_names)
     ) {
     return (path, full, "")
   }

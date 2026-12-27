@@ -87,20 +87,29 @@ async fn Program::pipe(self : Program) -> Unit {
         stderr=Collect,
       )
       let path = self.work + "/pipe-tool.exe"
-      async fn check_line(expected : Bytes) -> Unit {
-        child.stdin.write(b"pipe-tool\n")
+      async fn check_line(expected : Bytes, prefix : Bytes) -> Unit {
+        child.stdin.write(prefix + b"pipe-tool\n")
+        if !prefix.is_empty() {
+          assert_eq(child.stdout.read_exactly(prefix.length()), prefix)
+        }
         assert_eq(
           child.stdout.read_until(b"\n", include_delimiter=true),
           Some(expected),
         )
       }
-      check_line(b"pipe-tool\n")
+      check_line(b"pipe-tool\n", b"")
       if @path.sep == '\\' {
+        // Each burst can populate a directory snapshot. The next write
+        // must see any changes made since the previous response.
+        let names = [ for i in 0..<96 => "absent-\{i}.mbt\n" ]
+        let prefix = @utf8.encode(names.join(""))
+        check_line(b"pipe-tool\n", prefix)
         @fs.write_text(path, "x")
-        check_line(b"pipe-tool.exe\n")
+        check_line(b"pipe-tool.exe\n", prefix)
         @fs.remove(path)
+        check_line(b"pipe-tool\n", prefix)
       }
-      check_line(b"pipe-tool\n")
+      check_line(b"pipe-tool\n", b"")
       child.stdin.close()
       assert_eq(child.stdout.read_all(), b"")
       assert_eq(child.stderr.read_all(), b"")
@@ -113,7 +122,7 @@ async fn Program::pipe(self : Program) -> Unit {
 ///|
 async fn verify(cli : Program) -> Unit {
   cli.pipe()
-  cli.check(["-V"], b"cygpath (MoonBit) 0.4.0\nProfiles: cygwin, msys2\n")
+  cli.check(["-V"], b"cygpath (MoonBit) 0.4.1\nProfiles: cygwin, msys2\n")
   cli.check(["--help", "--bad"], b"Usage: cygpath", partial=true)
   cli.check(
     ["--unknown", "-h"],

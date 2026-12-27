@@ -48,16 +48,31 @@ interval. File input opens the live file. A mode query checks the leaf again
 and can reuse the last physical parent.
 
 After 12 uncached probes in one local directory, the CLI can take one
-snapshot, including hidden entries. A scan stops at 4,096 entries, or 64
-for short extensionless names where a listing has less value. An incomplete
-or inaccessible listing is discarded. An exact match wins. A missing
-spelling may still have an [alternate short name](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setfileshortnamew).
+snapshot, including hidden entries. It charges 16 units per entry plus
+its UTF-16 length. The budget is 65,536 units, or 2,048 for short stems
+where a listing has less value. These weights bound both the number and
+the total length of names. [Same-machine comparisons](https://github.com/moonbit-community/cygpath/actions/runs/52109923150)
+included a background scan. Its additional work slowed some small-directory
+conversions. A bounded scan keeps exact hits even when it stops early.
+Only a complete listing can rule out a suffix. If enumeration fails, the
+CLI falls back to individual queries.
+
+Windows reports the [alternate name separately](https://learn.microsoft.com/en-us/windows/win32/api/minwinbase/ns-minwinbase-win32_find_dataw).
+MoonBit directory entries expose the stored name, and NTFS allows
+[custom short names](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setfileshortnamew).
 For instance, [an NTFS experiment](https://github.com/moonbit-community/cygpath/actions/runs/52099082533)
 assigned `OTHER.EXE` to `LONGER.EXE`. Only the long name appeared in the
 listing, yet `OTHER` required `OTHER.exe`. Possible aliases, Unicode case
 ambiguities and matching suffixes retain point lookups. A directory link
 can also look like a file in a listing, so the executable check inspects
 the candidate's type and follows links to distinguish directory targets.
+
+During a run of missing names, the CLI can check both suffixes before
+checking a plain filename. If Windows reports both leaves missing, the
+requested spelling is correct whether the original file exists or not.
+A possible suffix or an inconclusive query restores exact-name precedence.
+This shortcut applies only to name conversion, never to opening an input
+file or reading its mode.
 
 For streams of ordinary Windows or mixed output, up to four
 [MoonBit async](https://docs.moonbitlang.com/en/latest/language/async-experimental.html)
@@ -151,7 +166,7 @@ The process checks validate status, stderr and raw output, including file
 precedence, malformed input, encoding, paths with spaces, records split across
 reads, and successful output preceding an error. A live pipe test waits for
 each answer before sending the next request. On Windows it adds and removes
-an executable between requests. Pass `cli/cygpath@0.4.0` to exercise the
+an executable between bursts of sibling lookups. Pass `cli/cygpath@0.4.1` to exercise the
 published `moonx` command.
 
 [CI](../.github/workflows/check.yml) checks Linux, Windows and macOS. Windows
@@ -161,7 +176,7 @@ both executables with the corresponding official command in the same cwd.
 Only the test harness launches that command. The custom fstab checks run
 inside disposable CI installations. To run the default comparisons locally,
 set `ORACLE_ROOT` and pass `cygwin` or `msys2` followed by the two build paths
-to `tools/windows.mbtx`. Append `cli/cygpath@0.4.0` to include the published CLI.
+to `tools/windows.mbtx`. Append `cli/cygpath@0.4.1` to include the published CLI.
 
 ## Measure file throughput
 
@@ -185,13 +200,14 @@ building both release targets.
 ```sh
 moon run --target wasm --deny-warn tools/bench_windows.mbtx -- cygwin \
   _build/wasm/release/build/cygpath.wasm _build/native/release/build/cygpath.exe \
-  cli/cygpath@0.4.0
+  cli/cygpath@0.4.1
 ```
 
 Omit the package argument to compare only the local builds. The test
-creates a temporary directory, including 1,200 regular source files and
-1,200 executable names. All commands run in that directory with the same
-input and locale. Each timed invocation must match the reference exit code,
+measures the same sets of 1,200 lookups in directories with 2,400, 5,000 and
+12,000 files, half source files and half executables. It also tests repeated
+misses in a small set of names. All commands run in that directory with the
+same input and locale. Each timed invocation must match the reference exit code,
 stdout bytes and stderr bytes. A warm-up precedes rotating runs. The output
 lists the median and sorted samples in microseconds, with 15 samples for one
 argument and 7 for a batch. Timing includes program startup and redirected
