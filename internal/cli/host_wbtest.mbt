@@ -1,0 +1,40 @@
+///|
+async test "metadata is live for reads and renewed between chunks" {
+  let dir = @fs.tmpdir(prefix="lookup")
+  defer @fs.remove(dir, recursive=true)
+  let file = dir + "/sample"
+  let cache = FileProbes::new()
+  let conversion : Purpose = ConvertName(absolute=false)
+  assert_true(cache.kind(file, conversion) is None)
+  @fs.write_text(file, "present")
+  assert_true(cache.kind(file, ReadInput) is Some(Regular))
+  assert_true(cache.kind(file, ReadMode) is Some(Regular))
+  cache.reset()
+  assert_true(cache.kind(file, conversion) is Some(Regular))
+  @fs.remove(file)
+  cache.reset()
+  assert_true(cache.kind(file, conversion) is None)
+}
+
+///|
+test "all users selects the common folder independent of flag order" {
+  for flag in ["-DA", "-AD", "--allusers"] {
+    let args = if flag == "--allusers" { [flag, "--desktop"] } else { [flag] }
+    assert_true(parse(args).input is Folder(Fixed(25)))
+  }
+  assert_true(parse(["-AO"]).input is Folder(Fixed(46)))
+  assert_true(parse(["-AP"]).input is Folder(Fixed(23)))
+  assert_true(parse(["-AF5"]).input is Folder(Numeric("5")))
+  assert_true(parse(["-H"]).input is Folder(Profiles))
+}
+
+///|
+test "candidate components are bounded DOS names" {
+  assert_true(simple_dos("readme.TXT"))
+  assert_false(simple_dos("has name"))
+  assert_false(simple_dos("a.b.c"))
+  assert_eq(dos_part("Program Files", 6), "PROGRA")
+  assert_eq(dos_part("long file", 6), "LONGFI")
+  assert_eq(dos_part("a+b", 6), "A_B")
+  assert_eq(dos_part("text", 3), "TEX")
+}

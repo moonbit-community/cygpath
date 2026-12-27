@@ -180,6 +180,11 @@ async fn Suite::standard(self : Suite) -> Unit {
   self.compare([
     "-M", "/bin/sh", "/dev/tty", "/dev/null", "/proc/version", "data/file", "data/missing",
   ])
+  for flags in ["-w", "-m", "-wr", "-wl", "-wC1252"] {
+    self.compare([flags, "/dev/null", "/dev/zero", "/dev/random"])
+  }
+  self.compare(["-wp", "/dev/null:/etc/fstab:/dev/urandom"])
+  self.compare(["-d", "/dev/null"], status=2)
   self.compare(["-f", "/dev/null"])
   self.compare(["-f", "data/records"])
   self.compare(["-f", "data"])
@@ -203,6 +208,35 @@ async fn Suite::standard(self : Suite) -> Unit {
   self.compare(["-wC52936", "data/中~A"])
   self.compare(["-wC57002", "data/ककক"])
   self.compare(["-wl", "data/mixed.txt", "data/missing.txt"])
+  self.compare(
+    ["-wf-"],
+    input=b"data/absent/a\ndata/absent/b\ndata/tool\ndata/tool\ndata/file\ndata/tool\n",
+  )
+  self.compare(
+    ["-of-"],
+    input=b"-m data/missing/x\n-w data/missing/y\n-M data/file\n-m data/tool\n",
+  )
+  if @env.get_env_var("GITHUB_ACTIONS") == Some("true") {
+    for
+      flag in [
+        "-D", "-H", "-P", "-O", "-AD", "-DA", "-AP", "-AO", "-wO", "-mH", "-wAD",
+        "-AF5", "-wF0x8005",
+      ] {
+      self.compare([flag])
+    }
+    for id in 0..<60 {
+      self.compare(["-F", id.to_string()])
+    }
+    self.compare([
+      "-d",
+      drive + "/Program Files",
+      drive + "/Program Files (x86)",
+    ])
+    self.compare([
+      "-ms", "data/Long Folder Name/hello long name.txt", "data/Long Folder Name/hello long number.txt",
+    ])
+    self.compare(["-wl", "data/LONGFO~1/HELLOL~1.TXT"])
+  }
   self.compare(["-d", "data/MIXED.txt", ".", ".."])
   self.compare(["-ws", "data/absent.txt"], status=2)
   for
@@ -299,6 +333,9 @@ fn main {
     failures: 0,
   }
   @fs.mkdir(work + "/data/nested", recursive=true)
+  @fs.mkdir(work + "/data/Long Folder Name")
+  @fs.write_text(work + "/data/Long Folder Name/hello long name.txt", "one")
+  @fs.write_text(work + "/data/Long Folder Name/hello long number.txt", "two")
   @fs.mkdir(work + "/space here")
   @fs.mkdir(work + "/Dostree")
   @fs.mkdir(work + "/Text")

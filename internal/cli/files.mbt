@@ -6,6 +6,46 @@ priv enum Purpose {
 }
 
 ///|
+/// Reuse only name conversion metadata for one argv or one input buffer.
+/// Reads, mode queries, link targets and access failures remain live.
+priv struct FileProbes {
+  kinds : Map[String, @fs.FileKind?]
+  mut absent : String?
+}
+
+///|
+fn FileProbes::new() -> FileProbes {
+  { kinds: {}, absent: None, }
+}
+
+///|
+fn FileProbes::reset(self : FileProbes) -> Unit {
+  self.absent = None
+  self.kinds.clear()
+}
+
+///|
+async fn FileProbes::kind(
+  self : FileProbes,
+  path : String,
+  purpose : Purpose,
+  follow~ : Bool = false,
+) -> @fs.FileKind? {
+  guard purpose is ConvertName(_) else { return exists_as(path, follow~) }
+  if self.kinds.get(path) is Some(kind) {
+    return kind
+  }
+  let kind = exists_as(path, follow=false)
+  if kind is Some(SymLink) {
+    return if follow { exists_as(path) } else { kind }
+  }
+  if self.kinds.length() < 256 && path.length() <= 512 {
+    self.kinds[path] = kind
+  }
+  kind
+}
+
+///|
 fn Host::use_filesystem(
   self : Host,
   name : BytesView,
@@ -34,9 +74,6 @@ fn file_syntax(name : BytesView) -> @lib.InputSyntax {
 /// before dropping the component. Unchanged parents keep their POSIX spelling
 /// so crossing a mount returns to the correct directory.
 async fn Host::checked_parents(self : Host, name : BytesView) -> Bytes {
-  if name.find(b"..") is None {
-    return name.to_owned()
-  }
   let mut path = name.to_owned()
   let mut start = 0
   let mut links = 0
@@ -92,12 +129,11 @@ async fn Host::candidate(
   from : @lib.InputSyntax,
   purpose : Purpose,
 ) -> (@lib.NativePath, String, String) {
-  let raw = if from == Posix {
-    self.checked_parents(name)
+  let path = if from == Posix && name.find(b"..") is Some(_) {
+    self.context.resolve(self.checked_parents(name), from~)
   } else {
-    name.to_owned()
+    self.context.resolve(name, from~)
   }
-  let path = self.context.resolve(raw, from~)
   let full = path.windows_name()
   if path.node != FileSystem {
     return (path, full, "")
@@ -121,10 +157,25 @@ async fn Host::candidate(
   if count > 255 {
     raise @lib.PathTooLong
   }
-  let exact = exists_as(full, follow=false)
-  if exact is None &&
-    exists_as(@path.Path(full).dirname().to_string()) is Some(Regular) {
-    raise @lib.NotDirectory
+  if purpose is ConvertName(_) &&
+    self.files.absent is Some(prefix) &&
+    full.has_prefix(prefix) {
+    return (path, full, "")
+  }
+  let exact = self.files.kind(full, purpose)
+  if exact is None {
+    let parent = @path.Path(full).dirname().to_string()
+    match self.files.kind(parent, purpose, follow=true) {
+      Some(Regular) => raise @lib.NotDirectory
+      None => {
+        // No executable or shortcut can exist below an absent parent.
+        if purpose is ConvertName(_) && !parent.is_empty() {
+          self.files.absent = Some(parent + "\\")
+        }
+        return (path, full, "")
+      }
+      _ => ()
+    }
   }
   if exact is Some(SymLink) && purpose is ReadMode {
     let target = @fs.realpath(full) catch {
@@ -136,12 +187,12 @@ async fn Host::candidate(
   if exact is None && count > 0 && count <= 251 {
     if !(purpose is ReadMode) {
       let exe = path.windows_name(suffix=".exe")
-      if exists_as(exe) is Some(Regular) {
+      if self.files.kind(exe, purpose, follow=true) is Some(Regular) {
         return (path, exe, ".exe")
       }
     }
     let link = path.windows_name(suffix=".lnk")
-    let kind = exists_as(link, follow=false)
+    let kind = self.files.kind(link, purpose)
     if kind is Some(Regular) {
       check_shortcut(link)
     }
@@ -178,6 +229,11 @@ async fn Host::entity(
       _ => ()
     }
     return full
+  }
+  // The installed converter replaces the NT device name with its DOS
+  // spelling before extending paths, joining lists or encoding the result.
+  if path.node == NullDevice {
+    return "\\\\.\\NUL"
   }
   if path.node != FileSystem || purpose is ConvertName(absolute=true) {
     return full

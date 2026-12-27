@@ -189,6 +189,7 @@ async fn Session::stream(
       for record in records.feed(chunk) {
         self.record(record, per_record)
       }
+      self.host.files.reset()
       reader.drop_exactly(chunk.length())
       self.output.flush()
     }

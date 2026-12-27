@@ -90,23 +90,24 @@ fn Cursor::take(self : Cursor, key : String) -> String raise CommandError {
 
 ///|
 priv enum DirectoryRequest {
-  Shell
+  Profiles
   Fixed(UInt32)
   Numeric(String)
 }
 
 ///|
-fn DirectoryRequest::id(self : DirectoryRequest) -> UInt32 raise CommandError {
+fn DirectoryRequest::select(
+  self : DirectoryRequest,
+  all_users~ : Bool,
+) -> DirectoryRequest {
+  if !all_users {
+    return self
+  }
   match self {
-    Shell =>
-      raise unsupported("shell folder lookup requires Windows Shell APIs")
-    Fixed(id) => id
-    Numeric(value) => {
-      guard number(value, radix=0) is Some(n) else {
-        raise fail_cli("syntax error in special folder ID \{value}")
-      }
-      n.to_uint()
-    }
+    Fixed(16) => Fixed(25)
+    Fixed(5) => Fixed(46)
+    Fixed(2) => Fixed(23)
+    _ => self
   }
 }
 
@@ -172,7 +173,10 @@ fn Switches::add(
       }
     'W' => self.folder = Some(Fixed(0x24))
     'S' => self.folder = Some(Fixed(0x25))
-    'D' | 'H' | 'O' | 'P' => self.folder = Some(Shell)
+    'D' => self.folder = Some(Fixed(16))
+    'H' => self.folder = Some(Profiles)
+    'O' => self.folder = Some(Fixed(5))
+    'P' => self.folder = Some(Fixed(2))
     'F' => self.folder = Some(Numeric(value))
     _ => raise option_error("unknown option -- \{key}")
   }
@@ -235,7 +239,7 @@ fn Switches::finish(
     (Some(_), _) | (_, Some(_)) if !names.is_empty() =>
       raise usage_error(ignore_empty)
     (Some(path), _) => File(path, options=per_record)
-    (_, Some(req)) => Folder(req)
+    (_, Some(req)) => Folder(req.select(all_users=flags.contains('A')))
     _ if names.is_empty() => raise usage_error(ignore_empty)
     _ => Arguments(names)
   }

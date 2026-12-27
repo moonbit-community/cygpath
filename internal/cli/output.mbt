@@ -106,9 +106,6 @@ async fn Options::finish(self : Options, value : Bytes) -> Bytes {
     return value
   }
   let bytes = encode(value, self.page)
-  if bytes.has_prefix(b"\\\\.\\GLOBALROOT\\Device\\") {
-    raise unsupported("DOS device aliases require Windows session state")
-  }
   let named = match self.style {
     Long | Short =>
       lookup_spelling(bytes, short=self.style is Short, list=self.list)
