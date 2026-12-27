@@ -2,7 +2,7 @@
 /// For whole batches in one directory, a listing can answer many more
 /// questions than a separate lookup for each possible spelling.
 priv struct DirectoryNames {
-  names : @hashset.HashSet[String]
+  names : Map[String, Bool]
   suffixes : @hashset.HashSet[String]
   ascii : Bool
 }
@@ -14,7 +14,7 @@ async fn DirectoryNames::read(
 ) -> DirectoryNames? {
   let dir = @fs.opendir(parent)
   defer dir.close()
-  let names = @hashset.HashSet([])
+  let names : Map[String, Bool] = Map([])
   let suffixes = @hashset.HashSet([])
   let mut ascii = true
   while dir.next(include_hidden=true) is Some(entry) {
@@ -22,7 +22,7 @@ async fn DirectoryNames::read(
       return None
     }
     let name = entry.name
-    names.insert(name)
+    names[name] = entry.is_dir
     if name.rev_split_once(".") is Some((stem, ext)) &&
       ext.length() == 3 &&
       ext.to_upper() is ("EXE" | "LNK") {
@@ -38,7 +38,7 @@ async fn DirectoryNames::read(
 ///|
 /// Exact entries of every kind take priority. For a miss, avoid negative
 /// inference about potential 8.3 aliases or Unicode case equivalence.
-/// A possible executable or shortcut still needs its ordinary kind check.
+/// A possible executable or shortcut must first lose to any exact match.
 fn DirectoryNames::unchanged(self : DirectoryNames, leaf : StringView) -> Bool {
   if self.names.contains(leaf.to_owned()) || self.names.is_empty() {
     return true
@@ -69,6 +69,7 @@ async fn FileProbes::unchanged(self : FileProbes, path : String) -> Bool {
     }
     self.parent = parent.to_owned()
     self.probes = 0
+    self.has_executables = false
   }
   if self.probes < ScanAfter {
     if self.kinds.contains(path) {
@@ -77,7 +78,9 @@ async fn FileProbes::unchanged(self : FileProbes, path : String) -> Bool {
     self.probes += 1
     if self.probes == ScanAfter {
       let leaf = path[pos + 1:]
-      let limit = if leaf.length() <= 8 && !leaf.contains(".") {
+      let limit = if !self.has_executables &&
+        leaf.length() <= 8 &&
+        !leaf.contains(".") {
         64
       } else {
         4096

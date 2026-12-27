@@ -23,6 +23,7 @@ priv struct FileProbes {
   mut absent : String?
   mut parent : String
   mut probes : Int32
+  mut has_executables : Bool
   mut siblings : DirectoryNames?
 }
 
@@ -35,6 +36,7 @@ fn FileProbes::new() -> FileProbes {
     absent: None,
     parent: "",
     probes: 0,
+    has_executables: false,
     siblings: None,
   }
 }
@@ -43,6 +45,7 @@ fn FileProbes::new() -> FileProbes {
 fn FileProbes::reset(self : FileProbes) -> Unit {
   self.absent = None
   self.probes = 0
+  self.has_executables = false
   self.siblings = None
   self.kinds.clear()
   self.spellings.clear()
@@ -79,6 +82,32 @@ async fn FileProbes::kind(
     self.kinds[path] = kind
   }
   kind
+}
+
+///|
+/// Name conversion keeps the spelling of a dangling file symlink. Opening
+/// an input file requires a real regular file, even when it has a suffix.
+async fn FileProbes::executable(
+  self : FileProbes,
+  exe : String,
+  purpose : Purpose,
+) -> Bool {
+  guard purpose is ConvertName(_) else {
+    return exists_as(exe) is Some(Regular)
+  }
+  if self.siblings is Some(entries) &&
+    exe.has_prefix(self.parent) &&
+    entries.names.get(exe[self.parent.length():].to_owned()) == Some(false) {
+    return true
+  }
+  match self.kind(exe, purpose) {
+    Some(Regular) => {
+      self.has_executables = true
+      true
+    }
+    Some(SymLink) => exists_as(exe) is (None | Some(Regular))
+    _ => false
+  }
 }
 
 ///|
@@ -262,7 +291,7 @@ async fn Host::candidate(
     }
     if !(purpose is ReadMode) {
       let exe = suffixed(".exe")
-      if self.files.kind(exe, purpose, follow=true) is Some(Regular) {
+      if self.files.executable(exe, purpose) {
         return (path, exe, ".exe")
       }
     }

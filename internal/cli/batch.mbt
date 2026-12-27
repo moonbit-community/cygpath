@@ -1,8 +1,8 @@
 ///|
-const ParallelLookups = 8
+const ParallelLookups = 4
 
 ///|
-const LookupWindow = 64
+const LookupWindow = 128
 
 ///|
 /// Only overlap drive-local metadata lookups. Keep network resolution,

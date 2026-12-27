@@ -212,6 +212,17 @@ async fn Suite::standard(self : Suite) -> Unit {
     status=1,
   )
   self.compare(["-w", ..names])
+  if @env.get_env_var("GITHUB_ACTIONS") == Some("true") {
+    let links = [
+      "data/broken", "data/external", "data/directory", "data/subdir", "data/target",
+    ]
+    self.compare(["-w", ..links])
+    self.compare(["-aw", ..links])
+    self.compare(
+      ["-wf-"],
+      input=@utf8.encode([..names, ..links].join("\n") + "\n"),
+    )
+  }
   let series = @utf8.encode(names.join("\n") + "\n")
   self.compare(["-mf-"], input=series.repeat(95))
   self.compare(
@@ -359,9 +370,12 @@ async fn Suite::custom(self : Suite) -> Unit {
 ///|
 fn main {
   let args = @env.args()
-  guard args[:] is [_, "cygwin" | "msys2" as profile, wasm, native] &&
+  guard args[:] is [_, "cygwin" | "msys2" as profile, wasm, native, .. more] &&
+    more.length() <= 1 &&
     @path.sep == '\\' else {
-    fail("Usage on Windows: set ORACLE_ROOT and pass PROFILE WASM EXE")
+    fail(
+      "Usage on Windows: set ORACLE_ROOT and pass PROFILE WASM EXE [cli/cygpath@version]",
+    )
   }
   let root = @env.get_env_var("ORACLE_ROOT")
     .unwrap()
@@ -387,6 +401,13 @@ fn main {
     count: 0,
     failures: 0,
   }
+  if more is [pkg] {
+    guard pkg.has_prefix("cli/cygpath@") else {
+      fail("Expected cli/cygpath@version")
+    }
+    ignore(@process.run("moonx", [pkg, "-V"], cwd=work))
+    suite.programs.push(("moonx", [pkg]))
+  }
   @fs.mkdir(work + "/data/nested", recursive=true)
   @fs.mkdir(work + "/data/Long Folder Name")
   @fs.write_text(work + "/data/Long Folder Name/hello long name.txt", "one")
@@ -405,6 +426,22 @@ fn main {
   @fs.write_text(work + "/Text/present", "file")
   for name in ["file", "file.exe", "tool.exe", "MiXeD.txt", "long.name.EXE"] {
     @fs.write_text(work + "/data/" + name, "empty")
+  }
+  if @env.get_env_var("GITHUB_ACTIONS") == Some("true") {
+    @fs.mkdir(work + "/data/directory.exe")
+    for
+      (link, target) in [
+        ("broken.exe", "missing"),
+        ("external.exe", "file"),
+        ("subdir.exe", "directory.exe"),
+        ("target.lnk", "file"),
+      ] {
+      @fs.symlink(
+        work + "/data/" + link,
+        target=work + "/data/" + target,
+        force_symlink=true,
+      )
+    }
   }
   @fs.write_text(work + "/data/records.exe", "C:/input\nD:/final\n")
   @fs.write_text(work + "/stdin.dat", "")
