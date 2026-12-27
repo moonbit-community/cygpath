@@ -149,7 +149,16 @@ async fn Host::checked_parents(self : Host, name : BytesView) -> Bytes {
       .unwrap_or(path.length())
     if path[start:end] == b".." && start > 1 {
       let prefix = path[:start - 1]
-      let dir = self.context.resolve(prefix, from=Posix)
+      let dir = self.context.resolve(prefix, from=Posix) catch {
+        @lib.UnsupportedNamespace(_) => {
+          // Some virtual directories can be crossed without displaying
+          // their runtime-dependent name. Validate the traversal as a unit.
+          ignore(self.context.resolve(path[:end], from=Posix))
+          start = end + 1
+          continue
+        }
+        e => raise e
+      }
       match dir.node {
         Virtual(directory=false) | NullDevice => raise @lib.NotDirectory
         FileSystem => {

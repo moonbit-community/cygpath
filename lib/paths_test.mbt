@@ -373,3 +373,25 @@ test "streaming POSIX output commits only fully converted paths" {
     assert_eq(sink.to_bytes(), committed)
   }
 }
+
+///|
+test "process traversal does not invent a PID or open a descriptor" {
+  let ctx = @lib.Context::new(root="D:/runtime", posix_cwd="/cygdrive/c/work")
+  for
+    (name, expected) in [
+      ("/proc/self/../version", "/proc/version"),
+      ("/proc/self/../cygdrive/c", "C:/"),
+      ("/proc/self/./cwd", "C:/work"),
+      ("/proc/self/../../etc", "D:/runtime/etc"),
+    ] {
+    assert_eq(ctx.convert(name, from=Posix, to=Mixed), expected)
+  }
+  let dynamic = Ok(ctx.convert("/proc/self", from=Posix, to=Mixed)) catch {
+    e => Err(e)
+  }
+  assert_true(dynamic is Err(@lib.UnsupportedNamespace(_)))
+  let file = Ok(ctx.convert("/dev/stdin/../foo", from=Posix, to=Mixed)) catch {
+    e => Err(e)
+  }
+  assert_true(file is Err(@lib.NotDirectory))
+}

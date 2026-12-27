@@ -206,6 +206,11 @@ async fn Suite::standard(self : Suite) -> Unit {
       "/proc/net/if_inet6", "/dev/mem", "/dev/kmsg", "/dev/kmem",
     ])
   }
+  self.compare([
+    "-w", "/proc/self/..", "/proc/self/../version", "/proc/self/./cwd", "/proc/self/../cygdrive/c",
+    "/proc/self/../../etc",
+  ])
+  self.compare(["-w", "/dev/stdin/../foo"], status=1)
   self.compare(["-f", "/proc/self/cwd/data/records"])
   self.compare(["-wp", "/dev/null:/etc/fstab:/dev/urandom"])
   let names = [ for i in 0..<36 => "data/test-\{i}.txt" ]
@@ -306,6 +311,14 @@ async fn Suite::standard(self : Suite) -> Unit {
       "-ms", "data/Long Folder Name/hello long name.txt", "data/Long Folder Name/hello long number.txt",
     ])
     self.compare(["-wl", "data/LONGFO~1/HELLOL~1.TXT"])
+    self.compare([
+      "-d", "data/Résumé.txt", "data/测试目录.txt", "data/abc😀xyz.log",
+      "data/test中.文件", "data/日本語です.cpp", "data/naïve file.txt",
+      "data/Длинное имя.pdf",
+    ])
+    self.compare([
+      "-wl", "data/RSUM~1.TXT", "data/F3FD~1.TXT", "data/ABCXYZ~1.LOG",
+    ])
     self.compare(
       ["-of-"],
       input=b"-d data/Long Folder Name/hello long name.txt\n-wl data/LONGFO~1/HELLOL~1.TXT\n-d data/Long Folder Name/hello long name.txt\n-w /etc/hosts\n-m /etc/hosts\n",
@@ -443,6 +456,13 @@ fn main {
     @fs.write_text(work + "/data/" + name, "empty")
   }
   if @env.get_env_var("GITHUB_ACTIONS") == Some("true") {
+    for
+      name in [
+        "Résumé.txt", "测试目录.txt", "abc😀xyz.log", "test中.文件", "日本語です.cpp",
+        "naïve file.txt", "Длинное имя.pdf",
+      ] {
+      @fs.write_text(work + "/data/" + name, "")
+    }
     @fs.mkdir(work + "/data/directory.exe")
     for
       (link, target) in [

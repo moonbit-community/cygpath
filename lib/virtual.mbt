@@ -167,6 +167,14 @@ fn Context::posix_key(
   let mut hops = 0
   for part in components(path.tail) {
     if path.root is PosixRoot && !parts.is_empty() && parts[0] == b"proc" {
+      // Crossing the process directory needs no numeric PID. A path
+      // ending at self still needs the runtime to supply that spelling.
+      if parts[:] is [_, b"self"] && part is (b"." | b"..") {
+        if part == b".." {
+          ignore(parts.pop())
+        }
+        continue
+      }
       let link = match parts[:] {
         [_] if part == b"cygdrive" => Some(self.prefix)
         [_, b"self"] if part == b"root" => Some(b"/")
@@ -193,6 +201,9 @@ fn Context::posix_key(
       parts.length() >= 2 &&
       parts[0] is (b"proc" | b"dev") &&
       parts.length() <= 3 {
+      if parts[:] is [b"dev", b"stdin" | b"stdout" | b"stderr"] {
+        raise NotDirectory
+      }
       match self.classify(assemble(PosixRoot, parts)) {
         Virtual(directory=false) | NullDevice => {
           if part is (b"." | b"..") || parts[0] == b"dev" {

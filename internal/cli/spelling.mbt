@@ -32,7 +32,9 @@ fn dos_part(part : StringView, limit : Int32) -> String {
   let result = StringBuilder()
   let mut count = 0
   for c in part {
-    if c is ('.' | ' ') {
+    // NTFS can omit non-ASCII characters from both components, while
+    // still including their UTF-16 units in the collision tag.
+    if c is ('.' | ' ') || c >= '\u0080' {
       continue
     }
     if count == limit {

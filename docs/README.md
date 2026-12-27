@@ -108,8 +108,11 @@ on the ordered path.
   depends on stored aliases, and [8.3 name generation](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-rtlgenerate8dot3name)
   can encounter collisions. The CLI tries conventional numbered candidates
   and the later UTF-16 collision tag described in [Tom Galvin's NTFS analysis](https://tomgalvin.uk/blog/gen/2015/06/09/filenames/).
-  A generated candidate must resolve to the same stored path. The CLI never
-  creates aliases. Unknown spellings produce a capability error.
+  On the [NTFS test volume](https://github.com/moonbit-community/cygpath/actions/runs/52101289704)
+  the short stem and extension omitted non-ASCII characters. The collision tag
+  still uses the original UTF-16 name. A generated candidate must resolve to
+  the same stored path. The CLI never creates aliases. Unknown spellings
+  produce a capability error.
 - [Windows code-page selectors](https://learn.microsoft.com/en-us/windows/win32/api/stringapiset/nf-stringapiset-widechartomultibyte)
   depend on machine or thread settings. For non-ASCII paths set the
   [corresponding numeric pages](../README.md#windows-settings). The Windows
