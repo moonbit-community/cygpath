@@ -67,3 +67,20 @@ async test "directory snapshots never infer aliases, suffix case or link types" 
   @fs.write_text(dir + "/中文.exe", "")
   assert_false(DirectoryNames::read(dir).unwrap().unchanged("missing.mbt"))
 }
+
+///|
+async test "spelling requests and directory identity expire at a read boundary" {
+  let root = @fs.tmpdir(prefix="modes")
+  defer @fs.remove(root, recursive=true)
+  let path = root + "/dir"
+  @fs.mkdir(path)
+  let cache = FileProbes::new()
+  let first = cache.mode_directory(path)
+  assert_true(first is Some(_))
+  cache.remember(ShortName(path), "example")
+  assert_true(cache.spellings.get(LongName(path)) is None)
+  @fs.remove(path)
+  cache.reset()
+  assert_true(cache.mode_directory(path) is None)
+  assert_true(cache.spellings.is_empty())
+}

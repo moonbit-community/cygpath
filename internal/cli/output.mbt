@@ -110,14 +110,18 @@ fn extended(name : Bytes, force : Bool) -> Bytes {
 }
 
 ///|
-async fn Options::finish(self : Options, value : Bytes) -> Bytes {
+async fn Options::finish(
+  self : Options,
+  value : Bytes,
+  files : FileProbes,
+) -> Bytes {
   if self.to == Posix {
     return value
   }
   let bytes = encode(value, self.page)
   let named = match self.style {
     Long | Short =>
-      lookup_spelling(bytes, short=self.style is Short, list=self.list)
+      files.lookup_spelling(bytes, short=self.style is Short, list=self.list)
     _ if self.list => bytes
     _ => extended(bytes, self.style is RootLocal)
   }

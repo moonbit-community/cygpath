@@ -280,6 +280,14 @@ async fn Suite::standard(self : Suite) -> Unit {
       "-ms", "data/Long Folder Name/hello long name.txt", "data/Long Folder Name/hello long number.txt",
     ])
     self.compare(["-wl", "data/LONGFO~1/HELLOL~1.TXT"])
+    self.compare(
+      ["-of-"],
+      input=b"-d data/Long Folder Name/hello long name.txt\n-wl data/LONGFO~1/HELLOL~1.TXT\n-d data/Long Folder Name/hello long name.txt\n-w /etc/hosts\n-m /etc/hosts\n",
+    )
+    self.compare(
+      ["-df-"],
+      input=b"data/Long Folder Name/hello long name.txt\n".repeat(32),
+    )
     self.compare([
       "-d", "data/a.txt7", "data/Long Folder Name/hello long number 5.txt", "data/Long Folder Name/hello long number 7.txt",
     ])

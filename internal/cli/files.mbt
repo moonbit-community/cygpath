@@ -6,10 +6,20 @@ priv enum Purpose {
 }
 
 ///|
-/// Reuse only name conversion metadata for one argv or one input buffer.
-/// Reads, mode queries, link targets and access failures remain live.
+#derive(Eq, Hash)
+priv enum Spelling {
+  ShortName(String)
+  LongName(String)
+  NetworkDatabase(String)
+}
+
+///|
+/// Metadata lives for one argument list or one read. Opening files and
+/// inspecting leaf entries for mode queries always use the live filesystem.
 priv struct FileProbes {
   kinds : Map[String, @fs.FileKind?]
+  spellings : Map[Spelling, String]
+  mut mode_parent : (String, String)?
   mut absent : String?
   mut parent : String
   mut probes : Int32
@@ -18,7 +28,15 @@ priv struct FileProbes {
 
 ///|
 fn FileProbes::new() -> FileProbes {
-  { kinds: {}, absent: None, parent: "", probes: 0, siblings: None, }
+  {
+    kinds: {},
+    spellings: {},
+    mode_parent: None,
+    absent: None,
+    parent: "",
+    probes: 0,
+    siblings: None,
+  }
 }
 
 ///|
@@ -27,6 +45,19 @@ fn FileProbes::reset(self : FileProbes) -> Unit {
   self.probes = 0
   self.siblings = None
   self.kinds.clear()
+  self.spellings.clear()
+  self.mode_parent = None
+}
+
+///|
+fn FileProbes::remember(
+  self : FileProbes,
+  key : Spelling,
+  result : String,
+) -> Unit {
+  if self.spellings.length() < 128 && result.length() <= 512 {
+    self.spellings[key] = result
+  }
 }
 
 ///|
@@ -165,9 +196,15 @@ async fn Host::candidate(
     from == Posix &&
     self.access is Installed(Cygwin, root) &&
     name
-    is (b"/etc/hosts" | b"/etc/networks" | b"/etc/services" | b"/etc/protocol") &&
-    system_etc_link(root, full, @utf8.decode(name[5:])) is Some(target) {
-    return (path, target, "")
+    is (b"/etc/hosts" | b"/etc/networks" | b"/etc/services" | b"/etc/protocol") {
+    let key = NetworkDatabase(full)
+    if self.files.spellings.get(key) is Some(target) {
+      return (path, target, "")
+    }
+    if system_etc_link(root, full, @utf8.decode(name[5:])) is Some(target) {
+      self.files.remember(key, target)
+      return (path, target, "")
+    }
   }
   if purpose is ConvertName(_) &&
     (
@@ -285,6 +322,25 @@ async fn Host::entity(
 }
 
 ///|
+async fn FileProbes::mode_directory(
+  self : FileProbes,
+  parent : String,
+) -> String? {
+  if self.mode_parent is Some((key, actual)) && parent == key {
+    return Some(actual)
+  }
+  let actual = @fs.realpath(parent) catch {
+    @os_error.OsError(NotFound, ..) => return None
+    @os_error.OsError(NotDirectory, ..) => raise @lib.NotDirectory
+    e => raise e
+  }
+  if exists_as(parent, follow=false) is Some(Directory) {
+    self.mode_parent = Some((parent, actual))
+  }
+  Some(actual)
+}
+
+///|
 async fn Host::mode(
   self : Host,
   name : BytesView,
@@ -299,11 +355,7 @@ async fn Host::mode(
       // A native alias in a parent can leave the selected text mount,
       // including when the final leaf does not exist yet.
       let parent = @path.Path(full).dirname()
-      let actual = Some(@fs.realpath(parent.to_string())) catch {
-        @os_error.OsError(NotFound, ..) => None
-        @os_error.OsError(NotDirectory, ..) => raise @lib.NotDirectory
-        e => raise e
-      }
+      let actual = self.files.mode_directory(parent.to_string())
       if actual is Some(dir) && !parent.equal(@path.Path(dir)) {
         let leaf = @path.Path(full).basename().to_owned()
         let physical = @path.Path(dir).join(@path.Path(leaf)).to_string()

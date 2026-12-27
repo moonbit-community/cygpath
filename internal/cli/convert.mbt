@@ -63,7 +63,7 @@ async fn Host::convert(
   opts : Options,
 ) -> Bytes {
   if !opts.list {
-    return opts.finish(self.one(operand, opts))
+    return opts.finish(self.one(operand, opts), self.files)
   }
   let syntax = opts.from.unwrap_or(
     if opts.to == Posix {
@@ -95,7 +95,7 @@ async fn Host::convert(
       result.write_bytesview(self.one(name, opts))
     }
   }
-  opts.finish(result.to_bytes())
+  opts.finish(result.to_bytes(), self.files)
 }
 
 ///|

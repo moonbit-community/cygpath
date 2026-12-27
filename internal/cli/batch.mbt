@@ -2,7 +2,7 @@
 /// Only overlap drive-local metadata lookups. Keep network resolution,
 /// parent traversal, process devices and errors on the ordered path.
 fn Host::parallel_name(self : Host, name : BytesView, opts : Options) -> Bool {
-  if self.files.probes < ScanAfter ||
+  if self.files.kinds.length() < ScanAfter ||
     name.is_empty() ||
     name.find(b"..") is Some(_) {
     return false

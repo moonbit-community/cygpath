@@ -106,9 +106,17 @@ async fn short_component(prefix : String, part : StringView) -> String {
 }
 
 ///|
-async fn spell_name(name : String, short~ : Bool) -> String {
+async fn FileProbes::spell_name(
+  self : FileProbes,
+  name : String,
+  short~ : Bool,
+) -> String {
   if name is ("" | "." | "..") {
     return name
+  }
+  let cache_key = if short { ShortName(name) } else { LongName(name) }
+  if self.spellings.get(cache_key) is Some(stored) {
+    return stored
   }
   let drive = name.length() >= 2 && name[1] == ':'
   let components = if drive { name[2:] } else { name[:] }
@@ -168,11 +176,20 @@ async fn spell_name(name : String, short~ : Bool) -> String {
       out.write_stringview(@path.Path(stored).basename())
     }
   }
-  out.to_string()
+  let result = out.to_string()
+  if name.length() <= 512 {
+    self.remember(cache_key, result)
+  }
+  result
 }
 
 ///|
-async fn lookup_spelling(bytes : Bytes, short~ : Bool, list~ : Bool) -> Bytes {
+async fn FileProbes::lookup_spelling(
+  self : FileProbes,
+  bytes : Bytes,
+  short~ : Bool,
+  list~ : Bool,
+) -> Bytes {
   let raw = @utf8.decode(bytes, ignore_bom=false) catch {
     _ => {
       let mode = if short { "short" } else { "long" }
@@ -180,11 +197,11 @@ async fn lookup_spelling(bytes : Bytes, short~ : Bool, list~ : Bool) -> Bytes {
     }
   }
   if !list {
-    return @utf8.encode(spell_name(raw, short~))
+    return @utf8.encode(self.spell_name(raw, short~))
   }
   let names = []
   for item in raw.split(";") {
-    names.push(spell_name(item.to_owned(), short~))
+    names.push(self.spell_name(item.to_owned(), short~))
   }
   @utf8.encode(names.join(";"))
 }
