@@ -1,0 +1,245 @@
+----
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
+  "moonbitlang/core/path",
+}
+----
+
+///|
+struct Program {
+  command : String
+  leading : Array[String]
+  work : String
+  mut passed : Int32
+}
+
+///|
+async fn Program::check(
+  self : Program,
+  args : Array[String],
+  expected : Bytes,
+  input~ : Bytes = b"",
+  status~ : Int32 = 0,
+  error~ : Bytes = b"",
+  partial~ : Bool = false,
+) -> Unit {
+  let path = self.work + "/stdin.dat"
+  @fs.write_binary(path, input)
+  let result = @async.with_timeout(120000, async fn() {
+    @process.run(
+      self.command,
+      [..self.leading, ..args],
+      cwd=self.work,
+      extra_env={ "CYGPATH_ROOT": "", "CYGPATH_USER": "" },
+      stdin=FromFile(path),
+      stdout=Collect,
+      stderr=Collect,
+      accepted_exit_code=_ => true,
+    )
+  })
+  let out = result.stdout_binary()
+  let err = result.stderr_binary()
+  if status != result.exit_code ||
+    (if partial {
+      !out.has_prefix(expected) || !err.has_prefix(error)
+    } else {
+      out != expected || err != error
+    }) {
+    fail(
+      "\{self.command} \{args.join(" ")} got \{result.exit_code} stdout=\{out[:out.length().min(160)]} stderr=\{err[:err.length().min(240)]}, expected \{status} stdout=\{expected[:expected.length().min(160)]} stderr=\{error[:error.length().min(240)]}",
+    )
+  }
+  self.passed += 1
+}
+
+///|
+async fn verify(cli : Program) -> Unit {
+  cli.check(["-V"], b"cygpath (MoonBit) 0.3.0\nProfiles: cygwin, msys2\n")
+  cli.check(["--help", "--bad"], b"Usage: cygpath", partial=true)
+  cli.check(
+    ["--unknown", "-h"],
+    b"",
+    status=1,
+    error=b"cygpath: unknown option -- unknown\nTry \x60cygpath --help' for more information.\n",
+  )
+  cli.check(["-u", "-w", "x"], b"", status=1, error=b"Usage:", partial=true)
+  cli.check(["-i", "-tbad"], b"")
+  cli.check(["-iu", "", "C:/valid", ""], b"/cygdrive/c/valid\n")
+  cli.check(
+    ["-u", "C:/valid", "", "D:/never"],
+    b"/cygdrive/c/valid\n",
+    status=1,
+    error=b"cygpath: can't convert empty path\n",
+  )
+  cli.check(["-u", "--", "-w", "-"], b"-w\n-\n")
+  cli.check(["-w", "--root=C:/sys", "/usr/bin"], b"C:\\sys\\usr\\bin\n")
+  cli.check(
+    ["-m", "--profile=msys2", "--root=D:/env", "/c/src", "/usr/bin"],
+    b"C:/src\nD:/env/usr/bin\n",
+  )
+  cli.check(
+    ["C:/Tree/a b", "-U", "--mount", "/src", "C:/Tree", "D:/x"],
+    b"/src/a b\n/proc/cygdrive/d/x\n",
+  )
+  cli.check(
+    ["-t=windows", "--root-local", "--root=C:/sys", "/bin"],
+    b"\\\\?\\C:\\sys\\bin\n",
+  )
+  cli.check(
+    ["-am", "--posix-cwd=/home/u", "--root=C:/rt", "../proj"],
+    b"C:/rt/home/proj\n",
+  )
+  cli.check(
+    ["-au", "--windows-cwd=F:/a/b", "..\\d", "\\a"],
+    b"/cygdrive/f/a/d\n/cygdrive/f/a\n",
+  )
+  cli.check(["-p", ";C:/one;;D:/two;"], b"/cygdrive/c/one:/cygdrive/d/two\n")
+  cli.check(
+    ["-mp", "--root=D:/rt", ":/bin::/cygdrive/g/f:"],
+    b".;D:/rt/bin;.;G:/f;.\n",
+  )
+  cli.check(
+    ["-wp", "--root=C:/sys", "/ok:/cygdrive/bad/x"],
+    b"",
+    status=1,
+    error=b"cygpath: error converting \"/ok:/cygdrive/bad/x\" - Unknown error -1\n",
+  )
+  cli.check(
+    ["-w", "--drive-prefix=/vol", "/usr/bin"],
+    b"",
+    status=1,
+    error=b"cygpath: missing-context: \"root or mount\"\n",
+  )
+  cli.check(
+    ["-of-", "--root=C:/rt"],
+    b"C:/rt/dir with space\nC:/rt/next\n/cygdrive/c/end\n",
+    input=b"-m  /dir with space\r\n/next\n-u C:/end\x00\xff",
+  )
+  cli.check(
+    ["-uf-"],
+    b"/cygdrive/c/a\n",
+    input=b"C:/a\n\xff\nC:/b\n",
+    status=1,
+    error=b"cygpath: invalid-encoding: invalid UTF-8 in \"stdin\" at line 2\n",
+  )
+  cli.check(
+    ["-wf-", "--root=C:/rt"],
+    b"C:\\rt\\\xef\x83\xbf\nC:\\rt\\\xf0\x9f\x98\x80\n",
+    input=b"/\xff\n/\xed\xa0\xbd\xed\xb8\x80\n",
+  )
+  cli.check(["-u", "C:/\uF0FC"], b"/cygdrive/c/\xfc\n")
+  cli.check(
+    ["-au", "--windows-cwd=D:/\uF0FF", "child"],
+    b"/cygdrive/d/\xff/child\n",
+  )
+  cli.check(
+    ["-F", "D"],
+    b"",
+    status=1,
+    error=b"cygpath: syntax error in special folder ID D\n",
+  )
+  cli.check(
+    ["-of-", "--root=C:/rt"],
+    b"C:\\\xe9\nC:/\x83/\nC:\\\xd6\xd0\n",
+    input=@utf8.encode(
+      "-wC1252 /cygdrive/c/é\n-mC932 /cygdrive/c/ソ\n-wC936 /cygdrive/c/中\n",
+    ),
+  )
+  cli.check(
+    ["-wC29001", "--root=C:/rt", "abc"],
+    b"",
+    status=1,
+    error=b"cygpath: unsupported-capability:",
+    partial=true,
+  )
+  cli.check(["-uf-"], b"", input=b"")
+  cli.check(
+    ["-uf-", "--from=posix"],
+    b"\xef\xbb\xbfline\nlast\r\n",
+    input=b"\xef\xbb\xbfline\r\nlast\r",
+  )
+  let block = Bytes::make(8192, b'x')
+  cli.check(
+    ["-uf-", "--from=posix"],
+    block + b"\nend\n",
+    input=block + b"end\n",
+  )
+  cli.check(
+    ["-uf-"],
+    b"/cygdrive/c/demo\n".repeat(5000),
+    input=b"C:/demo\r\n".repeat(5000),
+  )
+  cli.check(
+    ["-of-"],
+    b"/dev/tty: binary\n/proc/version\n",
+    input=b"-M /dev/tty\n-w /proc/version\n",
+  )
+  let file = cli.work + "/paths list"
+  @fs.write_binary(file + ".exe", b"C:/suffix\n")
+  cli.check(["-f", file], b"/cygdrive/c/suffix\n")
+  @fs.write_binary(file, b"D:/exact\r\nE:/last")
+  cli.check(["-f", file], b"/cygdrive/d/exact\n/cygdrive/e/last\n")
+  cli.check(["-f", cli.work], b"")
+  cli.check(
+    ["-if", "absent-input"],
+    b"",
+    status=1,
+    error=b"cygpath: No such file or directory\n",
+  )
+  for d in "abcdefghijklmnopqrstuvwxyz" {
+    let drive = d.to_string()
+    let path = "\{drive}:/src/日本語/résumé😀"
+    let unix = "/cygdrive/\{drive}/src/日本語/résumé😀"
+    cli.check(["-u", path], @utf8.encode(unix + "\n"))
+    cli.check(
+      ["-m", "--root=C:/rt", unix],
+      @utf8.encode("\{drive.to_upper()}:/src/日本語/résumé😀\n"),
+    )
+  }
+  println(
+    "\{cli.passed} process checks passed for \{cli.command} \{cli.leading.join(" ")}",
+  )
+}
+
+///|
+fn main {
+  let args = @env.args()
+  guard args.length() > 1 else {
+    fail(
+      "pass at least one release executable, Wasm file or cli/cygpath@version",
+    )
+  }
+  let moon = if args[:] is [_, "--moon", binary, _, ..] {
+    Some(binary)
+  } else {
+    None
+  }
+  let targets = if moon is Some(_) { args[3:] } else { args[1:] }
+  for target in targets {
+    let work = @fs.tmpdir(prefix="cygpath-test")
+    defer @fs.remove(work, recursive=true)
+    let (command, leading) = if target.has_suffix(".wasm") {
+      ("moonrun", [@fs.realpath(target), "--"])
+    } else if target.has_prefix("cli/cygpath@") {
+      // Some installations ship only moon. The tool selects its moonx
+      // entry point from argv[0]. Keep this copy local to the test.
+      let launch = if moon is Some(exe) {
+        let name = work +
+          (if @path.sep == '\\' { "/moonx.exe" } else { "/moonx" })
+        @fs.write_binary(name, @fs.read_binary(exe), permission=0o755)
+        name
+      } else {
+        "moonx"
+      }
+      ignore(@process.run(launch, [target, "-V"], cwd=work))
+      (launch, [target])
+    } else {
+      (@fs.realpath(target), [])
+    }
+    verify({ command, leading, work, passed: 0, })
+  }
+}

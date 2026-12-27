@@ -1,4 +1,4 @@
-name: Check
+name: Verify cygpath
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       registry_version:
-        description: Published cygpath version to verify through moonx
+        description: Check this published cli/cygpath version with moonx
         required: false
         type: string
 
@@ -14,87 +14,74 @@ permissions:
   contents: read
 
 jobs:
-  contracts:
+  check:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: hustcer/setup-moonbit@bdc8c076af1f4c5012a6ac3451a2009ec75bf921 # v1.22
-      - name: Record toolchain
-        run: moon version --all
-      - name: Refresh package registry
-        run: moon update
-      - name: Check all supported targets
-        run: moon check --target all --deny-warn
-      - name: Test Wasm
-        run: moon test --target wasm --deny-warn
-      - name: Test the public library on Native
-        run: moon test lib --target native --deny-warn
-      - name: Test oracle collector mechanics
-        run: moon run --deny-warn scripts/oracle.mbtx self-test
-      - name: Test Windows oracle gate mechanics
-        run: moon run --deny-warn scripts/ci_oracle.mbtx self-test
-      - name: Test process collector quoting
-        run: moon test --deny-warn scripts/check_cli.mbtx
-      - name: Check formatting
-        run: moon fmt --check
-      - name: Check script formatting
-        run: moon fmt --check scripts/check_cli.mbtx scripts/check_consumer.mbtx scripts/generate_codepages.mbtx scripts/generate_mount_case.mbtx scripts/oracle.mbtx scripts/ci_oracle.mbtx scripts/probe_windows_codepages.mbtx scripts/prepare_moonx.mbtx
-      - name: Check public interfaces
-        run: moon info --target all
-      - name: Reject interface drift
-        run: git diff --exit-code -- '*.mbti'
-      - name: Verify external public API consumer
-        run: moon run --deny-warn scripts/check_consumer.mbtx _build/consumer-evidence
-      - name: Build Wasm executable
-        run: moon build --target wasm --release
-      - name: Compare executable contracts
+      - run: moon version --all
+      - run: moon check --target all --deny-warn
+      - run: moon test --target wasm --deny-warn
+      - run: moon test --target native --deny-warn
+      - run: moon info
+      - run: git diff --exit-code -- '*.mbti'
+      - run: moon fmt --check
+      - run: moon fmt --check tools/verify.mbtx tools/windows.mbtx tools/bench.mbtx
+      - run: moon build --target wasm --release --deny-warn
+      - run: moon build --target native --release --deny-warn
+      - name: Exercise both executables as child processes
         run: >-
-          moon run --deny-warn scripts/check_cli.mbtx
-          --wasm "${{ github.workspace }}/_build/wasm/release/build/cygpath.wasm"
-          --out "${{ github.workspace }}/_build/cli-evidence"
-      - name: Inspect package contents
-        run: moon package --list
-      - name: Provide the installed toolchain's moonx entry point
-        if: github.event_name == 'workflow_dispatch' && inputs.registry_version != ''
-        shell: pwsh
-        run: moon run --deny-warn scripts/prepare_moonx.mbtx -- (Get-Command moon -CommandType Application).Source
-      - name: Verify the published CLI through moonx
+          moon run --target wasm --deny-warn tools/verify.mbtx --
+          _build/wasm/release/build/cygpath.wasm _build/native/release/build/cygpath.exe
+      - run: moon package --list
+      - name: Check the published version from an empty directory
         if: github.event_name == 'workflow_dispatch' && inputs.registry_version != ''
         env:
-          CYGPATH_RELEASE: ${{ inputs.registry_version }}
-          EVIDENCE_DIR: ${{ runner.temp }}/cygpath-registry
-        shell: bash
+          PACKAGE_VERSION: ${{ inputs.registry_version }}
+        shell: pwsh
         run: >-
-          moon run --deny-warn scripts/check_cli.mbtx
-          --registry "ZSeanYves/cygpath@$CYGPATH_RELEASE"
-          --out "$EVIDENCE_DIR" --deadline-ms 120000
-      - name: Upload registry verification
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.registry_version != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+          moon run --target wasm --deny-warn tools/verify.mbtx --
+          --moon (Get-Command moon -CommandType Application).Source
+          "cli/cygpath@$env:PACKAGE_VERSION"
+
+  windows:
+    if: github.event_name != 'workflow_dispatch' || inputs.registry_version == ''
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [cygwin, msys2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: hustcer/setup-moonbit@bdc8c076af1f4c5012a6ac3451a2009ec75bf921 # v1.22
+      - run: moon build --target wasm --release --deny-warn
+      - run: moon build --target native --release --deny-warn
+      - if: matrix.profile == 'cygwin'
+        uses: cygwin/cygwin-install-action@121fc294c6b6864e1d52caeaa5c8ddb33d3e90f3 # v6
         with:
-          name: registry-evidence-${{ matrix.os }}
-          path: ${{ runner.temp }}/cygpath-registry
-          if-no-files-found: error
-      - name: Upload process evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+          install-dir: 'C:\cygpath-cygwin'
+          site: https://mirrors.kernel.org/sourceware/cygwin/
+          packages: cygwin coreutils
+          add-to-path: false
+      - if: matrix.profile == 'msys2'
+        id: msys
+        uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
         with:
-          name: cli-evidence-${{ matrix.os }}
-          path: _build/cli-evidence
-          if-no-files-found: warn
-      - name: Upload external consumer evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: consumer-evidence-${{ matrix.os }}
-          path: |
-            _build/consumer-evidence/summary.json
-            _build/consumer-evidence/*.bin
-            _build/consumer-evidence/consumer/*.mbt
-            _build/consumer-evidence/consumer/moon.*
-            _build/consumer-evidence/moon.work
-          if-no-files-found: warn
+          msystem: MSYS
+          location: 'C:\cygpath-msys2'
+          release: true
+          update: false
+          cache: false
+      - name: Compare stdout, stderr and exit status with the installed runtime
+        env:
+          ORACLE_ROOT: ${{ matrix.profile == 'cygwin' && 'C:/cygpath-cygwin' || steps.msys.outputs.msys2-location }}
+        run: >-
+          moon run --target wasm --deny-warn tools/windows.mbtx --
+          ${{ matrix.profile }} _build/wasm/release/build/cygpath.wasm
+          _build/native/release/build/cygpath.exe

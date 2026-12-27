@@ -1,25 +1,13 @@
 ///|
-/// A mapped operand identifies a native filesystem entry or a virtual node.
-/// For a null-backed device, `native_input` identifies the POSIX null stream.
-#derive(Eq, Debug)
-pub(all) enum PathTarget[T] {
-  Filesystem(T, text_mode~ : Bool)
-  Virtual(directory~ : Bool)
-  NetworkDirectory(String?)
-  NullDevice(native_input~ : Bool)
+/// Installation conventions. Neither profile discovers the host installation.
+#derive(Eq, @debug.Debug)
+pub(all) enum Profile {
+  Cygwin
+  Msys2
 }
 
 ///|
-pub extend PathTarget with Eq::{equal, not_equal}
-
-///|
-pub extend PathTarget with @debug.Debug::{to_repr}
-
-///|
-pub type ModeCandidate = PathTarget[String]
-
-///|
-/// The input grammar, independent of the machine running the conversion.
+/// Input syntax determines list delimiters before individual names are parsed.
 #derive(Eq, Debug)
 pub(all) enum InputSyntax {
   Windows
@@ -27,42 +15,25 @@ pub(all) enum InputSyntax {
 }
 
 ///|
-pub extend InputSyntax with Eq::{equal, not_equal}
+/// How a Windows name reaches the POSIX converter. The CLI prepares a
+/// single argument using wide-character rules. Lists keep narrow prefixes.
+#derive(Eq, Debug)
+pub(all) enum WindowsInput {
+  Path
+  Argument
+  ListMember
+}
 
 ///|
-pub extend InputSyntax with @debug.Debug::{to_repr}
-
-///|
-/// Mixed paths use Windows semantics with forward slashes.
 #derive(Eq, Debug)
 pub(all) enum OutputFormat {
+  Posix
   Windows
   Mixed
-  Posix
 }
 
 ///|
-pub extend OutputFormat with Eq::{equal, not_equal}
-
-///|
-pub extend OutputFormat with @debug.Debug::{to_repr}
-
-///|
-/// Selects mount ordering and default drive prefix without detecting the host.
-#derive(Eq, Debug)
-pub(all) enum Profile {
-  Cygwin
-  Msys2
-}
-
-///|
-pub extend Profile with Eq::{equal, not_equal}
-
-///|
-pub extend Profile with @debug.Debug::{to_repr}
-
-///|
-/// Controls unmatched drive paths; explicit mounts always take precedence.
+/// Only affects drive names without a matching mount.
 #derive(Eq, Debug)
 pub(all) enum UnixPrefix {
   Configured
@@ -70,14 +41,6 @@ pub(all) enum UnixPrefix {
 }
 
 ///|
-pub extend UnixPrefix with Eq::{equal, not_equal}
-
-///|
-pub extend UnixPrefix with @debug.Debug::{to_repr}
-
-///|
-/// Mount comparison policy. ASCII folding does not implement Windows Unicode
-/// case equivalence. Drive letters are always compared without case.
 #derive(Eq, Debug)
 pub(all) enum MountCase {
   Sensitive
@@ -86,55 +49,85 @@ pub(all) enum MountCase {
 }
 
 ///|
-pub extend MountCase with Eq::{equal, not_equal}
-
-///|
-pub extend MountCase with @debug.Debug::{to_repr}
-
-///|
-/// A validated mapping. Its representation cannot be mutated by consumers.
-pub struct Mount {
-  priv posix : ParsedPath
-  priv windows : ParsedPath
-  priv case : MountCase
-  priv text_mode : Bool
-  priv dos_names : Bool
-  system : Bool?
+/// Conversion failures contain no host errors. Member indices start at zero.
+#derive(Eq, Debug)
+pub(all) suberror ConversionError {
+  EmptyPath
+  PathTooLong
+  InvalidDrivePrefix
+  InvalidWindowsPrefix
+  NotDirectory
+  PathNotFound
+  NoSuchDeviceOrAddress
+  TooManyLinks
+  InvalidPath(reason~ : String, offset~ : Int32)
+  InvalidContext(field~ : String, reason~ : String)
+  MissingContext(field~ : String)
+  NetworkServerLookup(String)
+  UnsupportedNamespace(String)
+  UnrepresentablePath(String)
+  ListEntryError(index~ : Int32, ConversionError)
 }
 
 ///|
-/// An immutable snapshot of the path environment. No conversion reads the host.
-pub struct Context {
-  priv profile : Profile
-  priv nt_null : Bool?
-  priv network_servers : Map[String, Bool]
-  priv drive_prefix : Array[String]
-  priv drive_text_mode : Bool
-  priv drive_dos_names : Bool
-  priv drive_case : MountCase
-  priv mounts : Array[Mount]
-  priv posix_mounts : Array[Int32]
-  priv windows_mounts : Array[Int32]
-  priv posix_cwd : ParsedPath?
-  priv windows_cwd : ParsedPath?
+/// Host lookups distinguish ordinary names from entries in the runtime's
+/// virtual directories. A virtual name is never an instruction to open it.
+#derive(Eq, Debug)
+pub(all) enum Node {
+  FileSystem
+  Virtual(directory~ : Bool)
+  Network
+  NullDevice
 }
 
 ///|
-#derive(Eq)
-priv enum PathRoot {
+priv enum Root {
   Relative
   PosixRoot
-  DriveAbsolute(String)
-  DriveRelative(String)
-  WindowsRooted
+  Drive(Byte)
+  DriveRelative(Byte)
+  CurrentDrive
   NetworkRoot
-  NetworkServer(String)
-  Unc(String, String)
 }
 
 ///|
-priv struct ParsedPath {
-  root : PathRoot
-  components : Array[String]
-  trailing : Bool
+fn letter(b : Byte) -> Bool {
+  b is (b'A'..<=b'Z' | b'a'..<=b'z')
+}
+
+///|
+fn upper(b : Byte) -> Byte {
+  if b is (b'a'..<=b'z') {
+    b - 32
+  } else {
+    b
+  }
+}
+
+///|
+fn slash(b : Byte) -> Bool {
+  b == b'/' || b == b'\\'
+}
+
+///|
+fn has_drive(s : BytesView) -> Bool {
+  s.length() >= 2 && s[1] == b':' && letter(s[0])
+}
+
+///|
+fn quoted(s : BytesView) -> String {
+  @utf8.decode_lossy(s, ignore_bom=false)
+}
+
+///|
+fn text(s : BytesView) -> String raise ConversionError {
+  @utf8.decode(s, ignore_bom=false) catch {
+    _ => raise UnrepresentablePath("result contains non-UTF-8 filename bytes")
+  }
+}
+
+///|
+fn require_value(value : Bytes?, field : String) -> Bytes raise ConversionError {
+  guard value is Some(s) else { raise MissingContext(field~) }
+  s
 }

@@ -1,163 +1,125 @@
 ///|
-pub(all) suberror EncodingError {
-  UnsupportedCodePage(Int32)
-  UnmappableCharacter(Int32)
+pub(all) suberror EncodeError {
+  Unsupported
+  InvalidCharacter
+  Unterminated
 }
 
 ///|
-pub fn supported(codepage : Int32) -> Bool {
-  match codepage {
-    42
-    | 50220..<=50222
-    | 50225
-    | 50227
-    | 50229
-    | 52936
-    | 54936
-    | 57002..<=57011
-    | 65000
-    | 65001 => true
-    29001 => false
-    _ => numeric_table(codepage) is Some(_)
+fn word(data : Bytes, offset : Int32) -> Int32 {
+  (data[offset].to_int() << 8) | data[offset + 1].to_int()
+}
+
+///|
+/// A high byte selects a block, then each low nibble selects one word.
+/// Identical 16-word blocks share storage, including the default mapping.
+type Table = FixedArray[Bytes]
+
+///|
+fn mapped(data : Table, unit : Int32) -> Int32 {
+  let page = word(data[0], (unit >> 8) * 2) * 32
+  let row = word(data[page >> 12], (page & 4095) + ((unit >> 4) & 15) * 2) * 32
+  word(data[row >> 12], (row & 4095) + (unit & 15) * 2)
+}
+
+///|
+fn emit(buf : @buffer.Buffer, value : Int32) -> Unit {
+  if value > 255 {
+    buf.write_byte((value >> 8).to_byte())
   }
+  buf.write_byte(value.to_byte())
 }
 
 ///|
-fn numeric_table(codepage : Int32) -> (Bytes, Int32)? {
-  match codepage {
-    20932 => Some((cp_20932, 0x3f))
-    20936 => Some((cp_20936, 0x3f))
-    20949 | 51949 => Some((cp_20949, 0x3f))
-    38598 => codepage_table(28598)
-    55000 => Some((cp_55000, 0x20))
-    55001 => Some((cp_55001, 0x20))
-    55002 => Some((cp_55002, 0x20))
-    55003 => Some((cp_55003, 0x20))
-    55004 => Some((cp_55004, 0x20))
-    _ => codepage_table(codepage)
+fn legacy(data : Table, s : String) -> Bytes {
+  let out = @buffer.Buffer(capacity=s.length())
+  for unit in s.code_units() {
+    emit(out, mapped(data, unit.to_int()))
   }
+  out.to_bytes()
 }
 
 ///|
-fn join_chunks(chunks : Array[Bytes]) -> Bytes {
-  let output = @buffer.Buffer()
-  for chunk in chunks {
-    output.write_bytesview(chunk)
-  }
-  output.to_bytes()
-}
-
-///|
-fn word(table : Bytes, offset : Int32) -> Int32 {
-  (table[offset].to_int() << 8) | table[offset + 1].to_int()
-}
-
-///|
-fn lookup(table : Bytes, scalar : Int32, fallback : Int32) -> Int32 {
-  for lower = 0, upper = table.length() / 4; lower < upper; {
-    let middle = lower + (upper - lower) / 2
-    let candidate = word(table, middle * 4)
-    if scalar == candidate {
-      return word(table, middle * 4 + 2)
-    } else if scalar < candidate {
-      continue lower, middle
-    } else {
-      continue middle + 1, upper
-    }
-  } nobreak {
-    fallback
-  }
-}
-
-///|
-/// Later Windows tables add best fits for entries absent from the archives.
-/// Resolve the equivalent character through the same page (e.g. NBSP is
-/// A0 on CP1252 and FF on CP437). Existing page-specific mappings win.
-fn missing_best_fit(
-  page : Int32,
-  unit : Int32,
-  table : Bytes,
-  fallback : Int32,
-) -> Int32 {
-  let equivalent = match (page, unit) {
-    (932, 0x3099 | 0x309a) => unit + 2
-    (
-      437
-      | 720
-      | 737
-      | 775
-      | 850
-      | 852
-      | 855
-      | 857
-      | 862
-      | 866
-      | 874
-      | 1250..<=1258,
-      _,
-    ) =>
-      match unit {
-        0x2007 | 0x202f => 0xa0
-        0x2000..<=0x2006 | 0x2008..<=0x200a => 0x20
-        0x2010..<=0x2015 => 0x2d
-        0x2018 | 0x2019 | 0x201b | 0x2032 | 0x2035 => 0x27
-        0x201a => 0x2c
-        0x201c..<=0x201f | 0x2033 | 0x2036 => 0x22
-        0x2024 => 0x2e
-        0x2044 => 0x2f
-        0x20a4 => 0xa3
-        0x2236 => 0x3a
-        _ => return fallback
-      }
-    _ => return fallback
-  }
-  lookup(table, equivalent, fallback)
-}
-
-///|
-/// Encode explicit numeric Windows code pages using frozen Microsoft best-fit
-/// mapping data. No platform codec, locale detection, or FFI participates.
-pub fn encode(text : String, codepage : Int32) -> Bytes raise EncodingError {
-  if codepage == 42 {
-    let output = @buffer.Buffer()
-    for unit in text.code_units() {
-      let value = unit.to_int()
-      if !(value < 0x20 || value is (0xf020..<=0xf0ff)) {
-        raise UnmappableCharacter(codepage)
-      }
-      output.write_byte(value.to_byte())
-    }
-    return output.to_bytes()
-  }
-  let (table, fallback) = match codepage {
-    50220..<=50222 => return encode_iso2022_jp(text, codepage)
-    50225 | 50227 | 50229 => return encode_iso2022_cn_kr(text, codepage)
-    52936 => return encode_hz(text)
-    54936 => return encode_gb18030(text)
-    57002..<=57011 => return encode_iscii(text, codepage)
-    65000 => return encode_utf7(text)
-    65001 => return @utf8.encode(text)
-    // The archived Europa 3 table exists, but Win32 conversion can fail.
-    29001 => raise UnsupportedCodePage(codepage)
-    _ =>
-      numeric_table(codepage).unwrap_or_else(() => {
-        raise UnsupportedCodePage(codepage)
+/// Encode one complete Windows name or list. Stateful encodings reset between
+/// operands. Cygpath prints the bytes preceding the first encoded NUL.
+pub fn encode(s : String, id : Int32) -> Bytes raise EncodeError {
+  let bytes = match id {
+    0 | 65001 => return @utf8.encode(s)
+    65000 => utf7(s)
+    54936 => gb18030(s)
+    57002..<=57011 => iscii(s, id - 57000)
+    50220..<=50222 => japanese(s, id)
+    50225 | 50227 | 50229 => shifted(s, id)
+    52936 => hz(s)
+    42 =>
+      Bytes::makei(s.length(), fn(i) raise EncodeError {
+        match s[i] {
+          0..<=31 | 0xf020..<=0xf0ff => s[i].to_byte()
+          _ => raise InvalidCharacter
+        }
       })
-  }
-  let output = @buffer.Buffer()
-  // Windows' legacy tables map UTF-16 words independently. A supplementary
-  // character therefore uses two default characters, one for each surrogate.
-  for unit in text.code_units() {
-    let mapped = lookup(table, unit.to_int(), -1)
-    let encoded = if mapped < 0 {
-      missing_best_fit(codepage, unit.to_int(), table, fallback)
-    } else {
-      mapped
+    _ => {
+      let selector = match id {
+        38598 => 28598
+        51949 => 20949
+        _ => id
+      }
+      guard table(selector) is Some(t) else { raise Unsupported }
+      legacy(t, s)
     }
-    if encoded > 255 {
-      output.write_byte((encoded >> 8).to_byte())
-    }
-    output.write_byte((encoded & 255).to_byte())
   }
-  output.to_bytes()
+  if id is (55000..<=55004) && bytes.length() >= 32768 {
+    raise Unterminated
+  }
+  if bytes.find(b"\x00") is Some(end) {
+    return bytes[:end].to_owned()
+  }
+  if id is (55000..<=55004) {
+    raise Unterminated
+  }
+  bytes
+}
+
+///|
+fn direct(unit : UInt16) -> Bool {
+  unit
+  is ('a'..<='z'
+  | 'A'..<='Z'
+  | '0'..<='9'
+  | '\''
+  | '('
+  | ')'
+  | ','
+  | '-'
+  | '.'
+  | '/'
+  | ':'
+  | '?'
+  | ' '
+  | '\t'
+  | '\n'
+  | '\r')
+}
+
+///|
+fn utf7(s : String) -> Bytes {
+  let out = @buffer.Buffer()
+  for i = 0; i < s.length(); {
+    if direct(s[i]) {
+      out.write_byte(s[i].to_byte())
+      continue i + 1
+    }
+    out.write_byte(b'+')
+    let mut end = i
+    while end < s.length() && !direct(s[end]) && s[end] != '+' {
+      end += 1
+    }
+    if end > i {
+      let wide = @utf16.encode(s[i:end], endianness=Big)
+      out.write_string_utf8(@base64.encode(wide, padding=false))
+    }
+    out.write_byte(b'-')
+    continue end.max(i + 1)
+  }
+  out.to_bytes()
 }

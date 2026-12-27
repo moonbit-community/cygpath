@@ -1,0 +1,81 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/bench",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+/// Validate a complete output stream before collecting elapsed times. Each
+/// sample starts a new process, reads a real file and discards stdout.
+fn main {
+  guard @env.args()[:] is [_, count, runs, .. programs] && !programs.is_empty() else {
+    fail(
+      "Expected RECORDS ODD_RUN_COUNT and at least one executable or Wasm file",
+    )
+  }
+  let n = @string.parse_int(count)
+  let repeat = @string.parse_int(runs)
+  guard n > 0 && n <= 1000000 && repeat > 0 && repeat % 2 == 1 else {
+    fail("Use 1 to 1000000 records and a positive odd sample count")
+  }
+  let dir = @fs.tmpdir(prefix="cygpath-bench")
+  defer @fs.remove(dir, recursive=true)
+  let input = dir + "/input"
+  let output = dir + "/output"
+  let drive = b"C:\\Users\\developer\\project\\src\\module.mbt\n"
+  let unix = b"/cygdrive/c/Users/developer/project/src/module.mbt\n"
+  let cases = [
+    ("drive", ["-u"], drive, unix),
+    ("posix", ["-w"], unix, drive),
+    (
+      "mount",
+      ["-m", "--root=C:/cygwin64", "--mount", "/work", "D:/source"],
+      @utf8.encode("/work/code/../demo/项目/src/moon.pkg\n"),
+      @utf8.encode("D:/source/demo/项目/src/moon.pkg\n"),
+    ),
+    (
+      "list",
+      ["-up"],
+      b"C:\\work\\src;C:\\sdk\\bin;;D:\\data\\dev;E:/SDK\n",
+      b"/cygdrive/c/work/src:/cygdrive/c/sdk/bin:/cygdrive/d/data/dev:/cygdrive/e/SDK\n",
+    ),
+    (
+      "cp936",
+      ["-mC936"],
+      @utf8.encode("/cygdrive/c/Users/北京文件/notes.txt\n"),
+      b"C:/Users/\xb1\xb1\xbe\xa9\xce\xc4\xbc\xfe/notes.txt\n",
+    ),
+  ]
+  println("\{n} records, median of \{repeat} processes")
+  for (group, options, line, expected) in cases {
+    @fs.write_binary(input, line.repeat(n))
+    for program in programs {
+      let (cmd, args) = if program.has_suffix(".wasm") {
+        ("moonrun", [program, "--"])
+      } else {
+        (program, [])
+      }
+      args.append(options)
+      args.append(["--drive-prefix=/cygdrive", "-f", input])
+      ignore(@process.run(cmd, args, stdout=ToFile(output)))
+      if @fs.read_binary(output) != expected.repeat(n) {
+        fail("\{group} output mismatch in \{program}")
+      }
+      let times = []
+      for _ in 0..<repeat {
+        let start = @bench.monotonic_clock_start()
+        ignore(@process.run(cmd, args, stdout=Discard))
+        times.push(@bench.monotonic_clock_end(start))
+      }
+      times.sort()
+      let us = times[repeat / 2]
+      let rate = (n.to_double() * 1000000.0 / us).to_int()
+      println("\{group} \{program}  \{us.to_int()} us  \{rate} records/s")
+    }
+  }
+}

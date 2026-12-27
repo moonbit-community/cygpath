@@ -1,0 +1,158 @@
+///|
+/// Single-name cygpath prepares a wide path before the runtime sees it.
+/// An extended path without a drive is interpreted as UNC. Its three marker
+/// units are dropped even when the caller supplied an ordinary long name.
+fn wide_operand(s : BytesView) -> Bytes raise ConversionError {
+  let extended = s.has_prefix(b"\\\\?\\")
+  if !extended && (s.length() < 259 || s.has_prefix(b"\\\\") || has_drive(s)) {
+    return narrow(s)
+  }
+  let raw = if extended { s[4:] } else { s }
+  if has_drive(raw) {
+    return narrow(raw)
+  }
+  let mut cut = 0
+  let mut split = false
+  let mut units = 0
+  for i = 0; i < raw.length(); {
+    let n = width(raw, i)
+    if n <= 0 {
+      raise bad_name(i)
+    }
+    if units < 3 {
+      split = units == 2 && n >= 4
+      cut = i + n
+    }
+    units += if n >= 4 { 2 } else { 1 }
+    continue i + n
+  }
+  if !extended && units < 259 {
+    return narrow(s)
+  }
+  if split {
+    let low = if raw[cut - 4] >= 0xf0 {
+      (raw[cut - 2] & 15) | 0xb0
+    } else {
+      raw[cut - 2]
+    }
+    let prefix : Bytes = [b'\\', 0xed, low, raw[cut - 1]]
+    return prefix + narrow(raw[cut:])
+  }
+  b"\\" + narrow(raw[cut:])
+}
+
+///|
+fn Context::absolute_windows(
+  self : Context,
+  path : Parsed,
+  posix~ : Bool = false,
+) -> Parsed raise ConversionError {
+  match path.root {
+    DriveRelative(d) => { ..path, root: Drive(d), }
+    CurrentDrive => { ..path, root: Drive(self.drive()), }
+    Relative => {
+      let cwd = require_value(self.windows_cwd, "windows_cwd")
+      parse(joined(if posix { narrow(cwd) } else { cwd }, path.tail), Windows)
+    }
+    _ => path
+  }
+}
+
+///|
+fn Context::to_posix(
+  self : Context,
+  path : BytesView,
+  absolute~ : Bool,
+  prefix~ : UnixPrefix,
+  kind~ : WindowsInput,
+) -> Bytes raise ConversionError {
+  let input = if kind == Argument { wide_operand(path) } else { narrow(path) }
+  if input.has_prefix(b"/") && !input.has_prefix(b"//") {
+    return slashify(input)
+  }
+  let parsed = parse(input, Windows)
+  match parsed.root {
+    Relative if !absolute => return parsed.spelling
+    DriveRelative(_) if !absolute && !parsed.tail.is_empty() =>
+      return parsed.spelling
+    _ => ()
+  }
+  let absolute_path = self.absolute_windows(parsed, posix=true)
+  let key = clean(absolute_path)
+  let slash_end = parsed.spelling.has_suffix(b"/")
+  let directory = slash_end ||
+    parsed.spelling.has_suffix(b"/.") ||
+    parsed.spelling.has_suffix(b"/..") ||
+    parsed.spelling is (b"." | b"..")
+  for mount in self.reverse {
+    if matches(key, mount.windows, mount.case) {
+      let rest = child(key, mount.windows.length())
+      if rest.is_empty() &&
+        slash_end &&
+        mount.posix == b"/" &&
+        self.profile == Cygwin {
+        return b"//"
+      }
+      return terminated(
+        joined(mount.posix, rest),
+        if rest.is_empty() {
+          slash_end
+        } else {
+          directory
+        },
+      )
+    }
+  }
+  match absolute_path.root {
+    NetworkRoot => {
+      if kind == ListMember || input.has_prefix(b"\\??\\") {
+        return slashify(input)
+      }
+      absolute_path.spelling
+    }
+    Drive(d) => {
+      let base = if prefix == ProcCygdrive {
+        b"/proc/cygdrive"
+      } else {
+        self.prefix
+      }
+      let suffix = key[3:]
+      let out = @buffer.Buffer(capacity=base.length() + suffix.length() + 3)
+      out.write_bytesview(base)
+      if base != b"/" {
+        out.write_byte(b'/')
+      }
+      out.write_byte(d + 32)
+      if !suffix.is_empty() {
+        out.write_byte(b'/')
+        out.write_bytesview(suffix)
+      }
+      if slash_end || (directory && !suffix.is_empty()) {
+        out.write_byte(b'/')
+      }
+      out.to_bytes()
+    }
+    _ => raise InvalidWindowsPrefix
+  }
+}
+
+///|
+/// Use a measured native working directory for both syntaxes. Reverse mapping
+/// selects the POSIX cwd first, so a relative request can cross a nested mount.
+pub fn Context::with_native_cwd(
+  self : Context,
+  directory : String,
+) -> Context raise ConversionError {
+  let win = check_absolute(
+    encode_text(directory),
+    Windows,
+    "windows_cwd",
+    dots=true,
+  )
+  let posix = self.to_posix(win, absolute=false, prefix=Configured, kind=Path)
+  {
+    ..self,
+    windows_cwd: Some(win),
+    posix_cwd: Some(if posix == b"//" { b"/" } else { posix }),
+  }
+}

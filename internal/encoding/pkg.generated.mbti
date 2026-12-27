@@ -1,15 +1,14 @@
-// Generated using `moon info`, DON'T EDIT IT
-package "ZSeanYves/cygpath/internal/encoding"
+// Generated file, DON'T EDIT IT
+package "cli/cygpath/internal/encoding"
 
 // Values
-pub fn encode(String, Int32) -> Bytes raise EncodingError
-
-pub fn supported(Int32) -> Bool
+pub fn encode(String, Int32) -> Bytes raise EncodeError
 
 // Errors
-pub(all) suberror EncodingError {
-  UnsupportedCodePage(Int32)
-  UnmappableCharacter(Int32)
+pub(all) suberror EncodeError {
+  Unsupported
+  InvalidCharacter
+  Unterminated
 }
 
 // Types and methods

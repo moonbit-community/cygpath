@@ -1,6 +1,6 @@
-name = "ZSeanYves/cygpath"
+name = "cli/cygpath"
 
-version = "0.2.0"
+version = "0.3.0"
 
 readme = "README.md"
 
@@ -8,12 +8,8 @@ repository = "https://github.com/moonbit-community/cygpath"
 
 license = "Apache-2.0"
 
-keywords = [ "cygpath", "cygwin", "windows", "path" ]
+keywords = [ "cygpath", "cygwin", "msys2", "windows", "cli" ]
+
+description = "Convert Windows, Cygwin and MSYS2 paths and path lists in pure MoonBit."
 
 preferred_target = "wasm"
-
-description = "A MoonBit implementation of Cygwin-style path conversion (in development)."
-
-import {
-  "moonbitlang/x@0.5.9",
-}

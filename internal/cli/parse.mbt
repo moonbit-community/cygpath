@@ -1,614 +1,346 @@
 ///|
-fn option_arity(option : String) -> Int32 raise CliError {
-  match option {
-    "--unix"
-    | "--windows"
-    | "--mixed"
-    | "--path"
-    | "--absolute"
-    | "--proc-cygdrive"
-    | "--dos"
-    | "--short-name"
-    | "--long-name"
-    | "--root-local"
-    | "-r"
-    | "--mode"
-    | "--desktop"
-    | "--homeroot"
-    | "--mydocs"
-    | "--smprograms"
-    | "--sysdir"
-    | "--windir"
-    | "--allusers"
-    | "--option"
-    | "--ignore"
-    | "--help"
-    | "--version" => 0
-    "--type"
-    | "--codepage"
-    | "--folder"
-    | "--file"
-    | "--close"
-    | "--from"
-    | "--profile"
-    | "--root"
-    | "--drive-prefix"
-    | "--posix-cwd"
-    | "--windows-cwd" => 1
-    "--mount" | "--mount-case" | "--drive-cwd" => 2
-    _ => raise UnknownOption(option)
-  }
+/// Only upstream flags participate in unique-prefix expansion.
+let official : Map[String, Char] = {
+  "unix": 'u',
+  "windows": 'w',
+  "mixed": 'm',
+  "type": 't',
+  "dos": 'd',
+  "mode": 'M',
+  "path": 'p',
+  "absolute": 'a',
+  "proc-cygdrive": 'U',
+  "long-name": 'l',
+  "short-name": 's',
+  "root-local": 'r',
+  "codepage": 'C',
+  "allusers": 'A',
+  "desktop": 'D',
+  "homeroot": 'H',
+  "mydocs": 'O',
+  "smprograms": 'P',
+  "sysdir": 'S',
+  "windir": 'W',
+  "folder": 'F',
+  "close": 'c',
+  "file": 'f',
+  "option": 'o',
+  "ignore": 'i',
+  "help": 'h',
+  "version": 'V',
 }
 
 ///|
-fn short_option(unit : UInt16, token : String) -> String raise CliError {
-  match unit {
-    'u' => "--unix"
-    'w' => "--windows"
-    'm' => "--mixed"
-    't' => "--type"
-    'p' => "--path"
-    'a' => "--absolute"
-    'U' => "--proc-cygdrive"
-    'd' => "--dos"
-    's' => "--short-name"
-    'l' => "--long-name"
-    'r' => "-r"
-    'C' => "--codepage"
-    'M' => "--mode"
-    'D' => "--desktop"
-    'H' => "--homeroot"
-    'O' => "--mydocs"
-    'P' => "--smprograms"
-    'S' => "--sysdir"
-    'W' => "--windir"
-    'F' => "--folder"
-    'A' => "--allusers"
-    'f' => "--file"
-    'o' => "--option"
-    'i' => "--ignore"
-    'c' => "--close"
-    'h' => "--help"
-    'V' => "--version"
-    _ => raise UnknownOption(token)
+fn expand(key : String) -> Char raise CommandError {
+  if official.get(key) is Some(flag) {
+    return flag
   }
-}
-
-///|
-priv enum ScannedOption {
-  Found(String, Array[String])
-  Failure(CliError)
-}
-
-///|
-fn canonical_option(option : String) -> String raise CliError {
-  let official = [
-    "--unix", "--windows", "--mixed", "--path", "--absolute", "--proc-cygdrive",
-    "--dos", "--short-name", "--long-name", "--root-local", "--mode", "--desktop",
-    "--homeroot", "--mydocs", "--smprograms", "--sysdir", "--windir", "--allusers",
-    "--option", "--ignore", "--help", "--version", "--type", "--codepage", "--folder",
-    "--file", "--close",
-  ]
-  if official.contains(option) || is_project_option(option) {
-    return option
-  }
-  let candidates = official.filter(name => name.has_prefix(option))
-  match candidates {
-    [name] => name
-    [] => raise UnknownOption(option)
-    _ => raise OptionError("ambiguous option -- " + option[2:].to_owned())
-  }
-}
-
-///|
-fn collect_options(
-  args : Array[String],
-) -> (Array[ScannedOption], Array[String]) {
-  let options : Array[ScannedOption] = []
-  let names : Array[String] = []
-  try {
-    for i = 0; i < args.length(); {
-      let token = args[i]
-      if token == "--" {
-        for j = i + 1; j < args.length(); j = j + 1 {
-          names.push(args[j])
-        }
-        break
+  let mut found = None
+  for k, flag in official {
+    if k.has_prefix(key) {
+      if found is Some(_) {
+        raise option_error("ambiguous option -- \{key}")
       }
-      if token == "-" || !token.has_prefix("-") {
-        names.push(token)
-        continue i + 1
-      }
-      if token.has_prefix("--") {
-        let (raw_option, attached) = match token.split_once("=") {
-          Some((option, value)) => (option.to_owned(), Some(value.to_owned()))
-          None => (token, None)
-        }
-        let option = canonical_option(raw_option)
-        let arity = option_arity(option)
-        let values = match attached {
-          Some(value) => {
-            if arity == 0 {
-              raise OptionError(
-                "option doesn't take an argument -- " +
-                raw_option[2:].to_owned(),
-              )
-            }
-            [value]
-          }
-          None => []
-        }
-        let needed = arity - values.length()
-        if i + needed >= args.length() {
-          raise MissingValue(raw_option)
-        }
-        for n = 0; n < needed; n = n + 1 {
-          values.push(args[i + 1 + n])
-        }
-        options.push(Found(option, values))
-        if option is ("--help" | "--version") {
-          return (options, names)
-        }
-        continue i + 1 + needed
-      } else {
-        let mut next = i + 1
-        for offset = 1; offset < token.length(); {
-          let option = short_option(
-            token[offset],
-            "-" + token[offset:offset + 1].to_owned(),
-          )
-          let arity = option_arity(option)
-          if arity == 0 {
-            options.push(Found(option, []))
-            if option is ("--help" | "--version") {
-              return (options, names)
-            }
-            continue offset + 1
-          } else {
-            // All short options take at most one operand. The rest of a bundle
-            // is that operand, not another sequence of flags.
-            let value = if offset + 1 < token.length() {
-              token[offset + 1:].to_owned()
-            } else {
-              guard args.get(next) is Some(value) else {
-                raise MissingValue("-" + token[offset:offset + 1].to_owned())
-              }
-              next = next + 1
-              value
-            }
-            options.push(Found(option, [value]))
-            break
-          }
-        }
-        continue next
-      }
+      found = Some(flag)
     }
-  } catch {
-    error => options.push(Failure(error))
   }
-  (options, names)
+  guard found is Some(flag) else {
+    raise option_error("unknown option -- \{key}")
+  }
+  flag
 }
 
 ///|
-fn repeated_value(
-  previous : String?,
+fn requires_value(c : Char) -> Bool {
+  c is ('C' | 'F' | 'c' | 't' | 'f')
+}
+
+///|
+fn usage_error(ignore_missing : Bool) -> CommandError {
+  if ignore_missing {
+    Stop("")
+  } else {
+    Failure(1, @utf8.encode(usage))
+  }
+}
+
+///|
+/// A record has one option token. Only a value-taking switch may consume
+/// the raw tail as text. Otherwise it remains one byte-valued operand.
+priv struct Cursor {
+  args : ArrayView[String]
+  mut index : Int32
+  mut tail : BytesView?
+}
+
+///|
+fn Cursor::take(self : Cursor, key : String) -> String raise CommandError {
+  if self.index < self.args.length() {
+    self.index += 1
+    return self.args[self.index - 1]
+  }
+  guard self.tail is Some(value) else {
+    raise option_error("option requires an argument -- \{key}")
+  }
+  self.tail = None
+  @utf8.decode(value, ignore_bom=false) catch {
+    _ => raise invalid("invalid option value")
+  }
+}
+
+///|
+priv enum DirectoryRequest {
+  Shell
+  Fixed(UInt32)
+  Numeric(String)
+}
+
+///|
+fn DirectoryRequest::id(self : DirectoryRequest) -> UInt32 raise CommandError {
+  match self {
+    Shell =>
+      raise unsupported("shell folder lookup requires Windows Shell APIs")
+    Fixed(id) => id
+    Numeric(value) => {
+      guard number(value, radix=0) is Some(n) else {
+        raise fail_cli("syntax error in special folder ID \{value}")
+      }
+      n.to_uint()
+    }
+  }
+}
+
+///|
+priv struct Switches {
+  flags : @hashset.HashSet[Char]
+  mut from : @lib.InputSyntax?
+  mut page : Page
+  mut file : String?
+  mut folder : DirectoryRequest?
+}
+
+///|
+/// Actions that end parsing take effect immediately. Conflicts between
+/// switches are checked after scanning, including -i and -o precedence.
+fn Switches::add(
+  self : Switches,
+  flag : Char,
   value : String,
-  option : String,
-) -> String? raise CliError {
-  if previous is Some(old) && old != value {
-    raise InvalidOptions("conflicting values for " + option)
-  }
-  Some(value)
-}
-
-///|
-/// Parses argv after the executable name. No environment or I/O is consulted.
-/// Identical scalar declarations are accepted; conflicting declarations fail.
-pub fn parse_args(args : Array[String]) -> Command raise CliError {
-  parse_args_inner(args, false) catch {
-    IgnoredUsage => ExitSuccess
-    error => raise error
-  }
-}
-
-///|
-fn parse_record_args(args : Array[String]) -> Command raise CliError {
-  parse_args_inner(args, true) catch {
-    IgnoredUsage => ExitSuccess
-    error => raise error
-  }
-}
-
-///|
-fn is_project_option(option : String) -> Bool {
-  option
-  is ("--from"
-  | "--profile"
-  | "--root"
-  | "--mount"
-  | "--mount-case"
-  | "--drive-prefix"
-  | "--posix-cwd"
-  | "--windows-cwd"
-  | "--drive-cwd")
-}
-
-///|
-fn mount_case_key(posix : String) -> String {
-  let key = posix.trim_end(chars="/").to_owned()
-  if key.is_empty() {
-    "/"
+  record : Bool,
+) -> Unit raise CommandError {
+  let flags = self.flags
+  let key = if flag == 't' {
+    match value.strip_prefix("=").unwrap_or(value[:]).to_lower() {
+      "dos" => 'd'
+      "unix" => 'u'
+      "mixed" => 'm'
+      "windows" => 'w'
+      _ => raise usage_error(flags.contains('i'))
+    }
   } else {
-    key
+    flag
+  }
+  match key {
+    'h' => raise Stop(help)
+    'V' => raise Stop("cygpath (MoonBit) \{Version}\nProfiles: cygwin, msys2")
+    'o' | 'f' if record => raise usage_error(flags.contains('i'))
+    'i'
+    | 'u'
+    | 'w'
+    | 'm'
+    | 'M'
+    | 'a'
+    | 'U'
+    | 'p'
+    | 's'
+    | 'd'
+    | 'l'
+    | 'r'
+    | 'o'
+    | 'A' => flags.insert(key)
+    'f' => self.file = Some(value)
+    'C' => {
+      guard parse_page(value) is Some(p) else {
+        raise usage_error(flags.contains('i'))
+      }
+      self.page = p
+    }
+    'c' =>
+      match number(value, radix=16, prefix=true) {
+        Some(0 | 0xffffffffffffffff | 0xfffffffffffffffe) => ()
+        _ => raise unsupported("closing host process handles is not supported")
+      }
+    'W' => self.folder = Some(Fixed(0x24))
+    'S' => self.folder = Some(Fixed(0x25))
+    'D' | 'H' | 'O' | 'P' => self.folder = Some(Shell)
+    'F' => self.folder = Some(Numeric(value))
+    _ => raise option_error("unknown option -- \{key}")
   }
 }
 
 ///|
-fn usage_error(ignore : Bool) -> CliError {
-  if ignore {
-    IgnoredUsage
-  } else {
-    Usage
+fn Switches::finish(
+  self : Switches,
+  names : Array[Bytes],
+  config : Config,
+) -> Request raise CommandError {
+  let flags = self.flags
+  let per_record = flags.contains('o')
+  let ignore_empty = flags.contains('i')
+  let unix = flags.contains('u')
+  let mixed = flags.contains('m')
+  let win = flags.contains('w') || mixed || flags.contains('d')
+  let short = flags.contains('s') || flags.contains('d')
+  let long = flags.contains('l')
+  let root_local = flags.contains('r')
+  if (per_record && self.file is None) ||
+    (unix && win && !per_record) ||
+    (short && long) ||
+    (root_local && (mixed || short || long)) ||
+    ((short || long || root_local) && !win) {
+    raise usage_error(ignore_empty)
   }
-}
-
-///|
-fn scan_magnitude(
-  digits : StringView,
-  radix : UInt64,
-  limit : UInt64,
-  prefix~ : Bool = false,
-) -> (UInt64, Bool)? {
-  guard !digits.is_empty() else { return None }
-  let mut number = 0UL
-  let mut overflow = false
-  for unit in digits.code_units() {
-    let digit = match unit {
-      '0'..<='9' => unit.to_int() - 48
-      'a'..<='f' => unit.to_int() - 97 + 10
-      'A'..<='F' => unit.to_int() - 65 + 10
-      _ => 16
-    }
-    let digit = digit.to_uint64()
-    if digit >= radix {
-      if prefix {
-        break
-      }
-      return None
-    }
-    if !overflow {
-      if number > (limit - digit) / radix {
-        number = limit
-        overflow = true
-      } else {
-        number = number * radix + digit
-      }
-    }
-  }
-  Some((number, overflow))
-}
-
-///|
-/// The two strtoul callers differ in radix and whether they inspect endptr.
-fn option_ulong(text : String, hexadecimal~ : Bool) -> UInt64? {
-  let value = text.trim_start(chars=" \t\r\n\u000B\u000C")
-  let negative = value.has_prefix("-")
-  let digits = if negative || value.has_prefix("+") { value[1:] } else { value }
-  let digits = if hexadecimal &&
-    (digits.has_prefix("0x") || digits.has_prefix("0X")) {
-    digits[2:]
-  } else {
-    digits
-  }
-  guard scan_magnitude(
-      digits,
-      if hexadecimal {
-        16UL
-      } else {
-        10UL
-      },
-      0xffffffffffffffffUL,
-      prefix=hexadecimal,
-    )
-    is Some((number, overflow)) else {
-    return if hexadecimal || text.is_empty() { Some(0UL) } else { None }
-  }
-  Some(if negative && !overflow { 0UL - number } else { number })
-}
-
-///|
-fn numeric_codepage(text : String, ignore : Bool) -> Int32 raise CliError {
-  guard option_ulong(text, hexadecimal=false) is Some(number) else {
-    raise usage_error(ignore)
-  }
-  number.to_int()
-}
-
-///|
-fn parse_args_inner(
-  args : Array[String],
-  from_file : Bool,
-) -> Command raise CliError {
-  let (options, names) = collect_options(args)
-  let mut unix = false
-  let mut windows = false
-  let mut mixed = false
-  let mut mode = false
-  let mut from : String? = None
-  let mut profile : String? = None
-  let mut root : String? = None
-  let mut drive_prefix : String? = None
-  let mut posix_cwd : String? = None
-  let mut windows_cwd : String? = None
-  let mut file : String? = None
-  let mut folder_option : String? = None
-  let mut folder_id = ""
-  let mounts : Array[(String, String)] = []
-  let mount_cases : Map[String, @lib.MountCase] = Map([])
-  let drive_cwds : Map[String, String] = Map([])
-  let mut absolute = false
-  let mut list = false
-  let mut proc_cygdrive = false
-  let mut ignore = false
-  let mut short = false
-  let mut long = false
-  let mut root_local = false
-  let mut codepage = 65001
-  let mut unavailable_codepage : String? = None
-  let mut file_options = false
-  for token in options {
-    let (option, values) = match token {
-      Found(option, values) => (option, values)
-      Failure(error) => raise error
-    }
-    if from_file && is_project_option(option) && option != "--from" {
-      raise InvalidOptions(
-        option + " cannot change the fixed context in option records",
-      )
-    }
-    match option {
-      "--unix" => unix = true
-      "--windows" => windows = true
-      "--mixed" => {
-        windows = true
-        mixed = true
-      }
-      "--type" => {
-        let value = values[0]
-          .strip_prefix("=")
-          .unwrap_or(values[0][:])
-          .to_owned()
-          .to_lower()
-        if value == "dos" {
-          windows = true
-          short = true
-        } else if value is ("unix" | "windows" | "mixed") {
-          if value == "unix" {
-            unix = true
-          } else {
-            windows = true
-          }
-          if value == "mixed" {
-            mixed = true
-          }
-        } else {
-          raise usage_error(ignore)
-        }
-      }
-      "--dos" => {
-        windows = true
-        short = true
-      }
-      "--short-name" => short = true
-      "--long-name" => long = true
-      "--root-local" => raise UnknownOption("--root-local")
-      "-r" => root_local = true
-      "--codepage" =>
-        if values[0].to_upper() is ("UTF8" | "UTF-8") {
-          codepage = 65001
-          unavailable_codepage = None
-        } else if values[0].to_upper() is ("ANSI" | "OEM") {
-          unavailable_codepage = Some(values[0])
-        } else {
-          let number = numeric_codepage(values[0], ignore)
-          // A zero UINT selects cygpath's default multibyte conversion.
-          codepage = if number == 0 { 65001 } else { number }
-          unavailable_codepage = if @encoding.supported(codepage) {
-            None
-          } else {
-            Some(values[0])
-          }
-        }
-      "--absolute" => absolute = true
-      "--path" => list = true
-      "--proc-cygdrive" => proc_cygdrive = true
-      "--ignore" => ignore = true
-      "--help" => return Help
-      "--version" => return Version
-      "--file" => {
-        if from_file {
-          raise usage_error(ignore)
-        }
-        file = Some(values[0])
-      }
-      "--from" => {
-        if !(values[0] is ("windows" | "posix")) {
-          raise InvalidOptions("--from requires windows or posix")
-        }
-        from = repeated_value(from, values[0], option)
-      }
-      "--profile" => {
-        if !(values[0] is ("cygwin" | "msys2")) {
-          raise InvalidOptions("--profile requires cygwin or msys2")
-        }
-        profile = repeated_value(profile, values[0], option)
-      }
-      "--root" => {
-        if root is None {
-          mounts.push(("/", values[0]))
-        }
-        root = repeated_value(root, values[0], option)
-      }
-      "--mount" => mounts.push((values[0], values[1]))
-      "--mount-case" => {
-        let policy : @lib.MountCase = match values[1] {
-          "sensitive" => Sensitive
-          "ascii-insensitive" => AsciiInsensitive
-          "windows-insensitive" => WindowsInsensitive
-          _ =>
-            raise InvalidOptions(
-              "--mount-case requires sensitive, ascii-insensitive, or windows-insensitive",
-            )
-        }
-        let key = mount_case_key(values[0])
-        if mount_cases.get(key) is Some(old) && old != policy {
-          raise InvalidOptions("conflicting --mount-case for " + key)
-        }
-        mount_cases[key] = policy
-      }
-      "--drive-prefix" =>
-        drive_prefix = repeated_value(drive_prefix, values[0], option)
-      "--posix-cwd" => posix_cwd = repeated_value(posix_cwd, values[0], option)
-      "--windows-cwd" =>
-        windows_cwd = repeated_value(windows_cwd, values[0], option)
-      "--drive-cwd" => {
-        let drive = values[0]
-        if drive.length() != 1 || !(drive[0] is ('a'..<='z' | 'A'..<='Z')) {
-          raise InvalidOptions(
-            "--drive-cwd requires a single ASCII drive letter",
-          )
-        }
-        let drive = drive.to_upper()
-        if drive_cwds.contains(drive) {
-          raise InvalidOptions("duplicate --drive-cwd for " + drive)
-        }
-        drive_cwds[drive] = values[1]
-      }
-      "--mode" => mode = true
-      "--allusers" => ()
-      "--option" => {
-        if from_file {
-          raise usage_error(ignore)
-        }
-        file_options = true
-      }
-      "--close" =>
-        // NULL denotes no object. Closing the process or thread pseudo handle
-        // has no effect. Keep actual handles distinct from Wasm descriptors.
-        match option_ulong(values[0], hexadecimal=true) {
-          Some(0UL | 0xffffffffffffffffUL | 0xfffffffffffffffeUL) => ()
-          _ =>
-            raise UnsupportedCapability(
-              "closing host process handles is not supported",
-            )
-        }
-      "--folder" => {
-        folder_option = Some(option)
-        folder_id = values[0]
-      }
-      _ => folder_option = Some(option)
-    }
-  }
-  if (short && long) || (short && root_local) || (long && root_local) {
-    raise usage_error(ignore)
-  }
-  let outputs = (if unix { 1 } else { 0 }) +
-    (if windows { 1 } else { 0 }) +
-    (if mode { 1 } else { 0 })
-  if outputs > (if file_options { 2 } else { 1 }) {
-    raise usage_error(ignore)
-  }
-  let to : @lib.OutputFormat = if unix || (!windows && !file_options) {
+  let to : @lib.OutputFormat = if unix || (!win && !per_record) {
     Posix
   } else if mixed {
     Mixed
   } else {
     Windows
   }
-  if root_local && (!windows || mixed) {
-    raise usage_error(ignore)
-  }
-  if (short || long) && !windows {
-    raise usage_error(ignore)
-  }
-  if file_options && file is None {
-    raise usage_error(ignore)
-  }
-  if file is Some(_) && !names.is_empty() {
-    raise usage_error(ignore)
-  }
-  let source = match file {
-    Some(path) => File(path)
-    None if folder_option is Some(option) => {
-      if !names.is_empty() {
-        raise usage_error(ignore)
-      }
-      Folder(parse_system_folder(option, folder_id))
-    }
-    None => {
-      if names.is_empty() {
-        if ignore {
-          raise IgnoredUsage
-        } else {
-          raise MissingInput
-        }
-      }
-      Names(names)
-    }
-  }
-  let output_error = if (!mode || source is Folder(_)) &&
-    to != Posix &&
-    unavailable_codepage is Some(page) {
-    Some("code page " + page + " is not supported by the pure encoder")
+  let style : NameStyle = if long {
+    Long
+  } else if short {
+    Short
+  } else if root_local {
+    RootLocal
   } else {
-    None
+    Plain
   }
-  if !(source is Folder(_)) && output_error is Some(reason) {
-    raise UnsupportedCapability(reason)
-  }
-  for key, _ in mount_cases {
-    if !mounts.any(pair => mount_case_key(pair.0) == key) {
-      raise InvalidOptions("--mount-case has no matching mount: " + key)
-    }
-  }
-  Convert({
-    source,
-    mode,
-    from: match from {
-      Some("windows") => Some(@lib.Windows)
-      Some(_) => Some(@lib.Posix)
-      None => None
-    },
+  let options = {
+    from: self.from,
     to,
-    absolute,
-    list,
-    unix_prefix: if proc_cygdrive {
-      ProcCygdrive
+    absolute: flags.contains('a'),
+    list: flags.contains('p'),
+    prefix: if flags.contains('U') {
+      @lib.ProcCygdrive
     } else {
       Configured
     },
-    ignore,
-    profile: if profile == Some("msys2") {
-      Msys2
-    } else {
-      Cygwin
-    },
-    drive_prefix,
-    mounts,
-    mount_cases,
-    posix_cwd,
-    windows_cwd,
-    drive_cwds,
-    root_local,
-    name_form: if short {
-      Short
-    } else if long {
-      Long
-    } else {
-      Ordinary
-    },
-    file_options,
-    codepage,
-    output_error,
-  })
+    ignore_empty,
+    mode: flags.contains('M'),
+    style,
+    page: self.page,
+  }
+  let input : Input = match (self.file, self.folder) {
+    (Some(_), _) | (_, Some(_)) if !names.is_empty() =>
+      raise usage_error(ignore_empty)
+    (Some(path), _) => File(path, options=per_record)
+    (_, Some(req)) => Folder(req.id())
+    _ if names.is_empty() => raise usage_error(ignore_empty)
+    _ => Arguments(names)
+  }
+  { input, config, options, }
+}
+
+///|
+fn parse(
+  args : ArrayView[String],
+  record~ : Bool = false,
+  tail? : BytesView,
+) -> Request raise CommandError {
+  let switches : Switches = {
+    flags: @hashset.HashSet([]),
+    from: None,
+    page: Utf8,
+    file: None,
+    folder: None,
+  }
+  let cursor : Cursor = { args, index: 0, tail, }
+  let config = Config::empty()
+  let names = []
+  let mut ended = false
+  while cursor.index < args.length() {
+    let arg = args[cursor.index]
+    cursor.index += 1
+    if ended || arg == "-" || !arg.has_prefix("-") {
+      names.push(@utf8.encode(arg))
+      continue
+    }
+    if arg == "--" {
+      ended = true
+      continue
+    }
+    if !arg.has_prefix("--") {
+      for i, c in arg[1:] {
+        if requires_value(c) {
+          let value = if i + 2 < arg.length() {
+            arg[i + 2:].to_owned()
+          } else {
+            cursor.take(c.to_string())
+          }
+          switches.add(c, value, record)
+          break
+        }
+        switches.add(c, "", record)
+      }
+      continue
+    }
+    let (key, attached) = match arg[2:].split_once("=") {
+      Some((k, v)) => (k.to_owned(), Some(v.to_owned()))
+      None => (arg[2:].to_owned(), None)
+    }
+    fn value() -> String raise CommandError {
+      if attached is Some(v) {
+        v
+      } else {
+        cursor.take(key)
+      }
+    }
+    match key {
+      "from" =>
+        switches.from = match value() {
+          "windows" => Some(Windows)
+          "posix" => Some(Posix)
+          _ => raise invalid("--from requires windows or posix")
+        }
+      "profile"
+      | "root"
+      | "mount"
+      | "mount-case"
+      | "drive-prefix"
+      | "drive-cwd"
+      | "posix-cwd"
+      | "windows-cwd" => {
+        if record {
+          raise invalid("context options cannot change in a file record")
+        }
+        let first = value()
+        let extra = if key is ("mount" | "mount-case" | "drive-cwd") {
+          cursor.take(key)
+        } else {
+          ""
+        }
+        config.add(key, first, extra)
+      }
+      _ => {
+        let flag = expand(key)
+        if attached is Some(_) && !requires_value(flag) {
+          raise option_error("option doesn't take an argument -- \{key}")
+        }
+        switches.add(
+          flag,
+          if requires_value(flag) {
+            value()
+          } else {
+            ""
+          },
+          record,
+        )
+      }
+    }
+  }
+  if cursor.tail is Some(name) {
+    names.push(name.to_owned())
+  }
+  switches.finish(names, config)
 }

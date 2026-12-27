@@ -1,16 +1,23 @@
 import {
-  "ZSeanYves/cygpath/internal/filename",
+  "cli/cygpath/lib",
+  "cli/cygpath/internal/encoding",
+  "moonbitlang/core/path",
+  "moonbitlang/core/hashset",
+  "moonbitlang/core/async/socket",
   "moonbitlang/core/buffer",
   "moonbitlang/core/encoding/utf8",
-  "ZSeanYves/cygpath/lib",
-  "ZSeanYves/cygpath/internal/encoding",
+  "moonbitlang/core/async/io",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/async/os_error",
+  "moonbitlang/core/env",
 }
 
 import {
   "moonbitlang/core/async",
-} for "test"
+} for "wbtest"
 
-supported_targets = "wasm"
+supported_targets = "wasm+native"
 
 options(
   "allow-experimental-packages": true,

@@ -1,0 +1,275 @@
+----
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
+  "moonbitlang/core/path",
+}
+----
+
+///|
+/// Both programs see the same files, cwd, locale and stdin. Only this test
+/// harness starts the installed cygpath.exe.
+struct Suite {
+  profile : String
+  root : String
+  work : String
+  programs : Array[(String, Array[String])]
+  mut count : Int32
+  mut failures : Int32
+}
+
+///|
+async fn Suite::run(
+  self : Suite,
+  command : String,
+  args : Array[String],
+) -> (Int32, Bytes, Bytes) {
+  let result = @async.with_timeout(30000, async fn() {
+    @process.run(
+      command,
+      args,
+      cwd=self.work,
+      extra_env={
+        "CYGPATH_ROOT": self.root,
+        "CYGPATH_USER": "",
+        "LC_ALL": "C.UTF-8",
+        "LANG": "C.UTF-8",
+      },
+      stdin=FromFile(self.work + "/stdin.dat"),
+      stdout=Collect,
+      stderr=Collect,
+      accepted_exit_code=_ => true,
+    )
+  })
+  (result.exit_code, result.stdout_binary(), result.stderr_binary())
+}
+
+///|
+async fn Suite::compare(
+  self : Suite,
+  args : Array[String],
+  input~ : Bytes = b"",
+  status~ : Int32 = 0,
+) -> Unit {
+  @fs.write_binary(self.work + "/stdin.dat", input)
+  let (reference, _) = self.programs[0]
+  let expected = self.run(reference, args)
+  if expected.0 != status {
+    println(
+      "Unexpected reference status \{args.join(" ")} expected \{status} got \{expected.0} \{expected.2}",
+    )
+    self.failures += 1
+  }
+  for (executable, leading) in self.programs[1:] {
+    let got = self.run(
+      executable,
+      [..leading, "--profile=" + self.profile, ..args],
+    )
+    self.count += 1
+    if got != expected {
+      self.failures += 1
+      println("Mismatch \{executable} \{args.join(" ")} stdin=\{input[:128]}")
+      println(
+        "  installed exit \{expected.0} stdout \{expected.1[:640]} stderr \{expected.2[:240]}",
+      )
+      println(
+        "  candidate exit \{got.0} stdout \{got.1[:640]} stderr \{got.2[:240]}",
+      )
+    }
+  }
+}
+
+///|
+async fn Suite::standard(self : Suite) -> Unit {
+  let drive = if self.profile == "cygwin" { "/cygdrive/c" } else { "/c" }
+  let all_drives = [
+    for d in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" => {
+      "\{d}:\\Tree\\日本語\\résumé😀"
+    }
+  ]
+  self.compare(["-u", ..all_drives])
+  self.compare(["-Uu", ..all_drives])
+  self.compare([
+    "-u",
+    self.root,
+    self.root + "/",
+    self.root + "/bin/tool",
+    self.root + "/usr/bin/sh",
+    self.root + "/lib/example",
+  ])
+  self.compare(["-au", ".", "..", "data\\file", "\\rooted"])
+  self.compare([
+    "-u", "relative\\name", "C:/work/./src/../file", "D:/", "C:", "C:name", "/already/posix",
+    "..\\x", "a b",
+  ])
+  self.compare([
+    "-u", "\\\\server\\share\\dir", "\\\\?\\C:\\path", "\\\\?\\UNC\\server\\share\\file",
+  ])
+  self.compare(["-up", ";C:/one;;D:/two;E:/résumé;"])
+  self.compare(["-iup", "C:/one;;D:/two", "", "C:/three"])
+  self.compare(["-u", "--", "-f", "-a", "C:/ok"])
+  self.compare(["-u", "C:/ok", "", "C:/never"], status=1)
+  self.compare(["-iu", "", "C:/valid", ""])
+  self.compare(["-u", "C:/\uF0FF", "C:/caf\uF0C3\uF0A9", "D:/\uF03A"])
+  self.compare([
+    "-w", "/", "/bin", "/usr/bin", "/usr/lib", "/etc", "/bin/sh", "/usr/bin/sh",
+    "/etc/fstab",
+  ])
+  self.compare([
+    "-m",
+    drive,
+    drive + "/",
+    drive + "/Program Files",
+    "/proc/cygdrive/c/Temp",
+    "/bin/cygpath",
+  ])
+  self.compare(["-m", "/dev/tty", "/dev/ptmx", "/proc/version", "/proc/uptime"])
+  self.compare(["-wr", "/bin/sh"])
+  self.compare(["-am", ".", "./data", "data/../file", "data\\tool", "../unused"])
+  self.compare([
+    "--type=mixed", "data/../file", "data/tool", "data/file", "data",
+  ])
+  self.compare(["-wp", ":/bin:/usr/bin::/etc:"])
+  self.compare(["-mp", "/bin:/usr/bin:/usr/lib:/etc"])
+  self.compare(["-w", "data/file/child/../x"], status=1)
+  self.compare(["-w", "missing-parent/../child"], status=1)
+  self.compare(["-w", "data/file/../child"], status=1)
+  self.compare([
+    "-w", "data/white space", "data/東京", "data/emoji😀", "data/has:colon",
+    "data/a?b",
+  ])
+  for n in [259, 260, 261] {
+    let prefix = drive + "/long/"
+    let leaf = "a".repeat(n - 8)
+    self.compare(["-w", prefix + leaf])
+    self.compare(["-u", "C:\\long\\" + leaf])
+  }
+  self.compare(["-w", drive + "/" + "x".repeat(256)], status=1)
+  self.compare([
+    "-M", "/bin/sh", "/dev/tty", "/dev/null", "/proc/version", "data/file", "data/missing",
+  ])
+  self.compare(["-f", "/dev/null"])
+  self.compare(["-f", "data/records"])
+  self.compare(["-f", "data"])
+  self.compare(["-f", "missing-input"], status=1)
+  self.compare(["-uf-"], input=b"C:/one\r\nD:/two\nE:/last")
+  self.compare(
+    ["-of-"],
+    input=b"-u C:/two words\nD:/three\n-m /usr/bin\n-w /etc\n",
+  )
+  self.compare(["-if-"], input=b"\nC:/one\x00hidden\nD:/two\n")
+  self.compare(["-wf-"], input=b"data/\xff\ndata/\xed\xa0\xbd\xed\xb8\x80\n")
+  self.compare(["-wC1252", "data/résumé€", "data/😀"])
+  self.compare(["-mC932", "data/ソ", "data/日本語", "data/\u3099"])
+  self.compare(["-wC936", "data/中文"])
+  self.compare(["-wC437", "data/café\u202f"])
+  self.compare(["-wC65001", "data/東京😀"])
+  self.compare(["-wC54936", "data/€北京😀"])
+  self.compare(["-wC65000", "data/Ж+Ж"])
+  self.compare(["-wC50220", "data/ｶ"])
+  self.compare(["-wC50225", "data/한A한"])
+  self.compare(["-wC52936", "data/中~A"])
+  self.compare(["-wC57002", "data/ककক"])
+  self.compare(["-wl", "data/mixed.txt", "data/missing.txt"])
+  self.compare(["-d", "data/MIXED.txt", ".", ".."])
+  self.compare(["-ws", "data/absent.txt"], status=2)
+  for
+    flag in [
+      "-W", "-US", "-F044", "--folder=0x25", "-F0x14", "-F0x29", "-F0x38",
+    ] {
+    self.compare([flag])
+  }
+}
+
+///|
+/// Exercise a different installation table only on a disposable CI runner.
+/// Restore the original bytes even if a process fails.
+async fn Suite::custom(self : Suite) -> Unit {
+  let file = self.root + "/etc/fstab"
+  let saved = @fs.read_binary(file)
+  defer @async.protect_from_cancel(() => @fs.write_binary(file, saved))
+  let dir = self.work
+    .replace_all(old="\\", new="/")
+    .replace_all(old=" ", new="\\040")
+  let rows = [
+    "\{dir}/data /devtree ntfs binary,posix=0",
+    "\{dir}/space\\040here /area ntfs text,posix=0",
+    "\{dir}/data/nested /devtree/local ntfs binary",
+    "/area /cached none bind",
+    "\{dir}/Dostree /dosfiles ntfs binary,dos",
+    "none /vol cygdrive binary,posix=0",
+  ]
+  @fs.write_binary(file, saved + @utf8.encode("\n" + rows.join("\n") + "\n"))
+  self.compare([
+    "-u",
+    "C:/other/x",
+    "D:/tool",
+    self.work + "/data/file",
+    self.work + "/space here/tmp",
+    self.work + "/data/nested/child",
+  ])
+  self.compare([
+    "-m", "/devtree/file", "/DEVTREE/file", "/devtree/local/child", "/vol/c/tmp",
+    "/proc/cygdrive/d/s",
+  ])
+  self.compare([
+    "-w", "/area/test", "/cached/test", "/dosfiles/edge.", "/dosfiles/ left",
+  ])
+  self.compare([
+    "-M", "/devtree/absent", "/area/tmp", "/cached/tmp", "/vol/c/random",
+  ])
+  self.compare(["-f", "/devtree/records"])
+}
+
+///|
+fn main {
+  let args = @env.args()
+  guard args[:] is [_, "cygwin" | "msys2" as profile, wasm, native] &&
+    @path.sep == '\\' else {
+    fail("Usage on Windows: set ORACLE_ROOT and pass PROFILE WASM EXE")
+  }
+  let root = @env.get_env_var("ORACLE_ROOT")
+    .unwrap()
+    .trim_end(chars="\\/")
+    .to_owned()
+  let official = root +
+    (if profile == "cygwin" {
+      "/bin/cygpath.exe"
+    } else {
+      "/usr/bin/cygpath.exe"
+    })
+  let work = @fs.tmpdir(prefix="cygpath-oracle")
+  defer @fs.remove(work, recursive=true)
+  let suite : Suite = {
+    profile,
+    root,
+    work,
+    programs: [
+      (official, []),
+      ("moonrun", [@fs.realpath(wasm), "--"]),
+      (@fs.realpath(native), []),
+    ],
+    count: 0,
+    failures: 0,
+  }
+  @fs.mkdir(work + "/data/nested", recursive=true)
+  @fs.mkdir(work + "/space here")
+  @fs.mkdir(work + "/Dostree")
+  for name in ["file", "file.exe", "tool.exe", "MiXeD.txt"] {
+    @fs.write_text(work + "/data/" + name, "empty")
+  }
+  @fs.write_text(work + "/data/records.exe", "C:/input\nD:/final\n")
+  @fs.write_text(work + "/stdin.dat", "")
+  let (_, version, _) = suite.run(official, ["-V"])
+  println(@utf8.decode(version))
+  suite.standard()
+  if @env.get_env_var("GITHUB_ACTIONS") == Some("true") &&
+    root.to_lower().replace_all(old="\\", new="/").has_prefix("c:/cygpath-") {
+    suite.custom()
+  }
+  println("\{profile}: \{suite.count} comparisons, \{suite.failures} failures")
+  assert_eq(suite.failures, 0)
+}
