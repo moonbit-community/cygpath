@@ -184,13 +184,16 @@ async fn Session::stream(
   per_record : Bool,
 ) -> Unit {
   let records = Records::new()
+  // read_into returns available bytes without waiting for a full batch.
+  // A single 64 KiB read can share directory metadata across many siblings.
+  let input = FixedArray::make(65536, b'\x00')
   try {
-    while reader.peek() is Some(chunk) {
+    while reader.read_into(input.mut_view()) is n && n > 0 {
+      let chunk = Bytes::from_array(input[:n])
       for record in records.feed(chunk) {
         self.record(record, per_record)
       }
       self.host.files.reset()
-      reader.drop_exactly(chunk.length())
       self.output.flush()
     }
     if records.finish() is Some(record) {
