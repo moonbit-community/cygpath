@@ -11,16 +11,21 @@ priv enum Purpose {
 priv struct FileProbes {
   kinds : Map[String, @fs.FileKind?]
   mut absent : String?
+  mut parent : String
+  mut probes : Int32
+  mut siblings : DirectoryNames?
 }
 
 ///|
 fn FileProbes::new() -> FileProbes {
-  { kinds: {}, absent: None, }
+  { kinds: {}, absent: None, parent: "", probes: 0, siblings: None, }
 }
 
 ///|
 fn FileProbes::reset(self : FileProbes) -> Unit {
   self.absent = None
+  self.probes = 0
+  self.siblings = None
   self.kinds.clear()
 }
 
@@ -158,8 +163,10 @@ async fn Host::candidate(
     raise @lib.PathTooLong
   }
   if purpose is ConvertName(_) &&
-    self.files.absent is Some(prefix) &&
-    full.has_prefix(prefix) {
+    (
+      (self.files.absent is Some(prefix) && full.has_prefix(prefix)) ||
+      self.files.unchanged(full)
+    ) {
     return (path, full, "")
   }
   let exact = self.files.kind(full, purpose)

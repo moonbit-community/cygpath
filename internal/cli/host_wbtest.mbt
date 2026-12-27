@@ -38,3 +38,30 @@ test "candidate components are bounded DOS names" {
   assert_eq(dos_part("a+b", 6), "A_B")
   assert_eq(dos_part("text", 3), "TEX")
 }
+
+///|
+async test "directory snapshots never infer aliases, suffix case or link types" {
+  let dir = @fs.tmpdir(prefix="siblings")
+  defer @fs.remove(dir, recursive=true)
+  let empty = DirectoryNames::read(dir).unwrap()
+  assert_true(empty.unchanged("tool"))
+  for
+    name in [
+      "tool.exe", "long name.ext.ExE", "hidden.mbt.LNK", ".config", "Long Name.txt",
+      "exact.mbt", "exact.mbt.exe",
+    ] {
+    @fs.write_text(dir + "/" + name, "")
+  }
+  let listing = DirectoryNames::read(dir).unwrap()
+  assert_true(listing.unchanged(".config"))
+  assert_true(listing.unchanged("exact.mbt"))
+  assert_true(listing.unchanged("missing.mbt"))
+  for
+    name in [
+      "tool", "LONGNA~1", "LONG NAME.ext", "hidden.mbt", "café", "long name.", "name with space ",
+    ] {
+    assert_false(listing.unchanged(name))
+  }
+  @fs.write_text(dir + "/中文.exe", "")
+  assert_false(DirectoryNames::read(dir).unwrap().unchanged("missing.mbt"))
+}
