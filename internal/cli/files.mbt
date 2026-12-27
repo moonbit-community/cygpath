@@ -1,6 +1,6 @@
 ///|
 priv enum Purpose {
-  ConvertName
+  ConvertName(absolute~ : Bool)
   ReadInput
   ReadMode
 }
@@ -111,6 +111,8 @@ async fn Host::candidate(
       full.trim_end(chars="\\").to_owned()
     }
     match exists_as(lookup) {
+      Some(Directory) if purpose is ConvertName(absolute=true) =>
+        return (path, lookup, "")
       Some(Directory) | None => return (path, full, "")
       _ => raise @lib.NotDirectory
     }
@@ -164,7 +166,6 @@ async fn Host::entity(
   name : BytesView,
   from : @lib.InputSyntax,
   purpose : Purpose,
-  absolute~ : Bool,
 ) -> String {
   let (path, full, suffix) = self.candidate(name, from, purpose)
   if purpose is ReadInput {
@@ -178,13 +179,7 @@ async fn Host::entity(
     }
     return full
   }
-  if path.node != FileSystem {
-    return full
-  }
-  if absolute {
-    if full.has_suffix("\\") && !full.has_suffix(":\\") {
-      return full[:full.length() - 1].to_owned()
-    }
+  if path.node != FileSystem || purpose is ConvertName(absolute=true) {
     return full
   }
   let directory = from == Posix &&
@@ -291,7 +286,7 @@ async fn Host::open_input(self : Host, path : String) -> @fs.File? {
   let source = file_syntax(bytes)
   let mapped = self.use_filesystem(bytes, source)
   let actual = if mapped {
-    self.entity(bytes, source, ReadInput, absolute=true) catch {
+    self.entity(bytes, source, ReadInput) catch {
       @lib.ConversionError::_ as e => {
         if errno(e) is Some(reason) {
           raise fail_cli(reason)

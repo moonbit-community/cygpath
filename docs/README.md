@@ -74,7 +74,7 @@ moon test --deny-warn
 moon test --target native --deny-warn
 moon info
 moon fmt --check
-moon fmt --check tools/verify.mbtx tools/windows.mbtx tools/bench.mbtx
+moon fmt --check tools/verify.mbtx tools/windows.mbtx tools/bench.mbtx tools/pack.mbtx
 moon build --target wasm --release --deny-warn
 moon build --target native --release --deny-warn
 moon run --target wasm --deny-warn tools/verify.mbtx -- \

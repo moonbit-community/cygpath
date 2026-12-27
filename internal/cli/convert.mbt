@@ -30,8 +30,16 @@ fn Options::source(
 async fn Host::one(self : Host, name : BytesView, opts : Options) -> Bytes {
   let (from, absolute) = opts.source(name)
   if opts.to != Posix && self.use_filesystem(name, from) {
-    let entity = self.entity(name, from, ConvertName, absolute~)
-    return @utf8.encode(entity)
+    // Non-absolute C:child retains its drive-relative spelling. Looking up
+    // C:\child here would also probe the wrong executable suffix.
+    let drive_relative = !absolute &&
+      from == Windows &&
+      name is [b'a'..<=b'z' | b'A'..<=b'Z', b':', .. tail] &&
+      !(tail is [b'/' | b'\\', ..])
+    if !drive_relative {
+      let entity = self.entity(name, from, ConvertName(absolute~))
+      return @utf8.encode(entity)
+    }
   }
   let target : @lib.OutputFormat = if opts.to == Posix {
     Posix

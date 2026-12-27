@@ -1,0 +1,106 @@
+----
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+}
+----
+
+///|
+/// A page's default and every replacement are unsigned words. Keep the
+/// input format independent of provider-specific comments and fallbacks.
+fn hex(s : StringView) -> UInt16 raise {
+  let n = @string.parse_int(s.strip_prefix("0x").unwrap_or(s), radix=16)
+  guard n is (0..<=65535) else { fail("not a 16-bit hex word: \{s}") }
+  n.to_uint16()
+}
+
+///|
+fn word(data : Bytes, offset : Int32) -> Int32 {
+  (data[offset].to_int() << 8) | data[offset + 1].to_int()
+}
+
+///|
+/// The top level occupies 16 blocks. Deduplicate the remaining blocks in
+/// insertion order, including rows whose contents equal a leaf block.
+fn pack(values : FixedArray[UInt16]) -> Bytes raise {
+  let unique : Map[Bytes, Int32] = Map([])
+  fn intern(data : Bytes) -> UInt16 {
+    if unique.get(data) is Some(i) {
+      return i.to_uint16()
+    }
+    let index = unique.length() + 16
+    unique[data] = index
+    index.to_uint16()
+  }
+  let directory = @buffer.Buffer()
+  for high in 0..<256 {
+    let row = @buffer.Buffer()
+    for mid in 0..<16 {
+      let leaf = @buffer.Buffer()
+      for low in 0..<16 {
+        leaf.write_uint16_be(values[high * 256 + mid * 16 + low])
+      }
+      row.write_uint16_be(intern(leaf.to_bytes()))
+    }
+    directory.write_uint16_be(intern(row.to_bytes()))
+  }
+  for block, _ in unique {
+    directory.write_bytesview(block)
+  }
+  let data = directory.to_bytes()
+  for i in 0..<65536 {
+    let row = word(data, (i >> 8) * 2) * 32
+    let leaf = word(data, row + ((i >> 4) & 15) * 2) * 32
+    assert_eq(word(data, leaf + (i & 15) * 2), values[i].to_int())
+  }
+  data
+}
+
+///|
+fn literal(data : BytesView) -> String {
+  let out = StringBuilder()
+  out.write_string("b\"")
+  for b in data {
+    if b is (b' '..<=b'~') && b != b'\\' && b != b'"' {
+      out.write_char(b.to_char())
+    } else {
+      out <+ "\\x\{b.to_hex()}"
+    }
+  }
+  out.write_char('"')
+  out.to_string()
+}
+
+///|
+fn main {
+  guard @env.args()[:] is [_, selector, fallback, file] else {
+    fail("Usage: pack.mbtx DECIMAL_PAGE HEX_DEFAULT HEX_PAIRS_FILE")
+  }
+  let id = @string.parse_int(selector)
+  guard id > 0 else { fail("positive selector required") }
+  let values = FixedArray::make(65536, hex(fallback))
+  let mut previous = -1
+  for line in @fs.read_lines(file) {
+    if line.trim().is_empty() {
+      continue
+    }
+    guard line.trim().split(" ").collect() is [key, value] else {
+      fail("expected two hexadecimal words separated by a space")
+    }
+    let index = hex(key).to_int()
+    guard index > previous else {
+      fail("expected increasing Unicode units at \{key}")
+    }
+    values[index] = hex(value)
+    previous = index
+  }
+  guard previous >= 0 else { fail("no mappings") }
+  let data = pack(values)
+  println("    \{id} =>\n      Some([")
+  for i = 0; i < data.length(); i = i + 4096 {
+    println("        \{literal(data[i:i+4096])},")
+  }
+  println("      ])")
+}

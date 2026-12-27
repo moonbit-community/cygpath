@@ -48,6 +48,15 @@ encoded word. Identical blocks of 16 words share an index. An index is
 relative to the start of the table in 32-byte units. The byte literals are
 chunked at 4,096 bytes. Output words above 255 emit the high byte first.
 
+To update one table, prepare sorted UTF-16 and encoded-value pairs as
+hexadecimal words separated by a single space, one pair per line. Include
+the applicable best fits and resolve source conflicts before packing. Use
+`moon run --deny-warn tools/pack.mbtx -- 1252 3f pairs.txt` with the decimal
+selector and hexadecimal default. The tool verifies all 65,536 lookups and
+prints a replacement match arm. Update the source digest alongside the
+table and run the Windows comparisons. For ICU data, use mappings tagged
+`|0` or `|1` for the three EUC tables and only `|0` for selector 50225.
+
 The GB18030-2000 range boundaries and ISCII entries derive from .NET runtime
 v10.0.0 [GB18030Encoding.cs](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Text.Encoding.CodePages/src/System/Text/GB18030Encoding.cs)
 (SHA-256 `a68d7511ea6f8dfee906d2461f7e1fbc35c83db05c739a51bd0d19781e0c62cc`)
