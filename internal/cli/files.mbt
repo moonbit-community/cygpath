@@ -23,7 +23,6 @@ priv struct FileProbes {
   mut absent : String?
   mut parent : String
   mut probes : Int32
-  mut has_executables : Bool
   mut siblings : DirectoryNames?
 }
 
@@ -36,7 +35,6 @@ fn FileProbes::new() -> FileProbes {
     absent: None,
     parent: "",
     probes: 0,
-    has_executables: false,
     siblings: None,
   }
 }
@@ -45,7 +43,6 @@ fn FileProbes::new() -> FileProbes {
 fn FileProbes::reset(self : FileProbes) -> Unit {
   self.absent = None
   self.probes = 0
-  self.has_executables = false
   self.siblings = None
   self.kinds.clear()
   self.spellings.clear()
@@ -95,16 +92,10 @@ async fn FileProbes::executable(
   guard purpose is ConvertName(_) else {
     return exists_as(exe) is Some(Regular)
   }
-  if self.siblings is Some(entries) &&
-    exe.has_prefix(self.parent) &&
-    entries.names.get(exe[self.parent.length():].to_owned()) == Some(false) {
-    return true
-  }
+  // DirectoryEntry.is_dir excludes directory symlinks. Check the actual
+  // type before attaching a suffix, even for entries in a directory scan.
   match self.kind(exe, purpose) {
-    Some(Regular) => {
-      self.has_executables = true
-      true
-    }
+    Some(Regular) => true
     Some(SymLink) => exists_as(exe) is (None | Some(Regular))
     _ => false
   }

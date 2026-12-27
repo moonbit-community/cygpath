@@ -78,12 +78,20 @@ async fn Suite::compare(
     self.count += 1
     if got != expected {
       self.failures += 1
-      println("Mismatch \{executable} \{args.join(" ")} stdin=\{input[:128]}")
+      let common = expected.1.length().min(got.1.length())
+      let mut offset = 0
+      while offset < common && expected.1[offset] == got.1[offset] {
+        offset += 1
+      }
+      let start = (offset - 32).max(0)
       println(
-        "  installed exit \{expected.0} stdout \{expected.1[:640]} stderr \{expected.2[:240]}",
+        "Mismatch \{executable} \{args.join(" ")} stdin=\{input[:128]} common stdout bytes=\{offset}",
       )
       println(
-        "  candidate exit \{got.0} stdout \{got.1[:640]} stderr \{got.2[:240]}",
+        "  installed exit \{expected.0} stdout \{expected.1[start:start + 160]} stderr \{expected.2[:240]}",
+      )
+      println(
+        "  candidate exit \{got.0} stdout \{got.1[start:start + 160]} stderr \{got.2[:240]}",
       )
     }
   }
