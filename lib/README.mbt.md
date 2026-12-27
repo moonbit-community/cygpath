@@ -37,3 +37,21 @@ test "filename bytes" {
   assert_eq(paths.windows_to_posix_bytes("D:/\uF0FF"), b"/d/\xff")
 }
 ```
+
+For a stream, reuse a single byte buffer. Add `"moonbitlang/core/buffer"`
+to the imports. A failed name leaves the buffer unchanged.
+
+```mbt check
+///|
+test "append paths and reuse a Windows working directory" {
+  let paths = @lib.Context::new(windows_cwd="D:/project")
+  let out = @buffer.Buffer()
+  for name in [b"D:/one", b"E:/two"] {
+    paths.append_posix(out, name, from=Windows)
+    out.write_byte(b'\n')
+  }
+  assert_eq(out.to_bytes(), b"/cygdrive/d/one\n/cygdrive/e/two\n")
+  let tool = paths.resolve(b"D:/project/bin/tool", from=Windows)
+  assert_eq(paths.relative_name(tool, suffix=".exe"), Some("bin\\tool.exe"))
+}
+```

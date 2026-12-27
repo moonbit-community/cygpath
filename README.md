@@ -68,9 +68,16 @@ moonx cli/cygpath --profile=msys2 -m /bin/sh
 ```
 
 With no installation selected, Windows still supplies its cwd for native
-paths. Installed and local filesystem lookups prefer an exact name, then a
-regular `.exe` for a missing name. Live changes to the mount table require
-starting another command.
+paths. Installed and local filesystem lookups prefer an exact name, then an
+`.exe` file for a missing name. Directory targets do not qualify. A dangling
+file link can retain its `.exe` spelling. File input uses live opens. Name
+conversion can share metadata within one argument list or one input read
+of up to 64 KiB. Changes to the mount table require starting a new command.
+
+**For large inputs**, run one process with `-f` or `-f -`. This amortizes
+startup and installation discovery. To build the Native CLI from the same
+sources, run `moon build --target native --release` and use
+`_build/native/release/build/cygpath.exe`.
 
 ## Command reference
 
@@ -83,10 +90,12 @@ starting another command.
 | `-f FILE`, `-f -` | Stream records from a file or stdin |
 | `-o` | With `-f`, a leading option token changes the conversion for that record and subsequent plain names |
 | `-i` | Skip empty names and suppress missing-operand usage |
-| `-C CP` | Windows or mixed output in UTF-8 or a supported numeric [code page](https://github.com/moonbit-community/cygpath/blob/main/third_party/README.md) |
+| `-C CP` | Windows or mixed output in UTF-8, configured ANSI or OEM, or a supported numeric [code page](https://github.com/moonbit-community/cygpath/blob/main/third_party/README.md) |
 | `-M` | Report text or binary mode where known |
-| `-l`, `-s`, `-d` | Look up stored spelling, retain an existing 8.3 name, or request Windows short output |
-| `-W`, `-S`, `-F ID` | Query fixed Windows directories |
+| `-l`, `-s`, `-d` | Request long or verified 8.3 spelling with Windows output. `-d` selects short Windows output |
+| `-W`, `-S`, `-F ID` | Query Windows, System32 or a supported numeric Shell folder |
+| `-D`, `-O`, `-P`, `-H` | Desktop, Documents, Start Menu programs or the profile root |
+| `-A` | Use the shared Desktop, Documents or programs folder |
 | `-h`, `-V`, `--` | Help, version or end of options |
 
 A failed list produces no partial line. Empty Windows entries disappear on
@@ -98,6 +107,20 @@ Output uses LF. Records already converted remain available after a later error.
 printf '%s\n' '-u D:/first' 'E:/two words' '-m /cygdrive/f/last' |
   moonx cli/cygpath -of-
 ```
+
+## Windows settings
+
+For standard folder locations, the CLI uses the Windows system root and
+profile variables, then checks that the directory exists. For redirected
+folders set `CYGPATH_FOLDER_<decimal ID>` to the absolute directory, for
+example `CYGPATH_FOLDER_5` for Documents. `CYGPATH_PROFILES` can override
+the parent of `PUBLIC` for `-H`. The CLI never creates Shell folders.
+
+For non-ASCII text with `-C ANSI` or `-C OEM`, set `CYGPATH_ANSI_CP` or
+`CYGPATH_OEM_CP` to your system's numeric page. Selectors 1, 2 and 3 use
+`CYGPATH_OEM_CP`, `CYGPATH_MAC_CP` and `CYGPATH_THREAD_CP` respectively.
+Printable ASCII paths work without these overrides. For a fixed encoding
+you can always select it directly, for example `-mC936`.
 
 ## Library
 
@@ -111,19 +134,27 @@ let names = ctx.convert_list("/bin:/lib", from=Posix, to=Mixed)
 ```
 
 Use `convert_bytes` when the POSIX name may contain non-UTF-8 bytes. For
-examples and signatures see [the library](https://mooncakes.io/docs/cli/cygpath/lib)
+high-volume POSIX output, `Context::append_posix` appends one name to an
+existing byte buffer and leaves it unchanged on conversion failure.
+`Context::relative_name` uses the context's normalized Windows working
+directory. For examples and signatures see [the library](https://mooncakes.io/docs/cli/cygpath/lib)
 and [its tests](https://github.com/moonbit-community/cygpath/tree/main/lib).
 
 ## Limits
 
-The model covers ordinary drive, UNC, list and mount conversion plus selected
-`/dev` and `/proc` names. Resolving an incomplete network path may require a
-host observation. Shell folders, creation or retrieval of stored short aliases,
-full Cygwin symlinks, session mounts, device aliases, process-specific virtual
-files, ANSI/OEM auto-selection, CP29001 and closing inherited handles require
-capabilities outside this implementation. Use a numeric code page when the
-target encoding matters. Fixed directories include the Windows and system
-directories, Fonts, SysWOW64 and Resources on standard Windows installations.
+The host adapter covers drive, UNC, list and mount conversion and selected
+`/dev` and `/proc` names, including `/proc/self/cwd` and `/proc/self/root`.
+A short name is returned only when its spelling is already valid or a
+candidate resolves to the same file on disk. Disabled 8.3 names, custom
+aliases and unsupported character sets can prevent verification.
+
+Standard Cygwin links from `/etc` to Windows network databases are recognized
+for display. The CLI cannot read the Windows system-file attribute, so
+opening an ambiguous emulated link with `-f` reports a capability error.
+Session mounts, arbitrary Shell and registry state, inherited handle
+operations, process IDs, live descriptors, automatic code-page discovery
+and CP29001 remain unsupported. The CLI reports a conversion error
+for unsupported encodings.
 See [behavior and verification](https://github.com/moonbit-community/cygpath/blob/main/docs/README.md).
 
 ## Upgrading
@@ -131,7 +162,7 @@ See [behavior and verification](https://github.com/moonbit-community/cygpath/blo
 The maintained module is `cli/cygpath` starting at `0.3.0`.
 `ZSeanYves/cygpath` is deprecated. Update scripts to `moonx cli/cygpath`
 and replace the old dependency and import path with `cli/cygpath` and
-`cli/cygpath/lib`. Pin `moonx cli/cygpath@0.3.0` for reproducible runs.
+`cli/cygpath/lib`. Pin `moonx cli/cygpath@0.4.0` for reproducible runs.
 
 The library API changed. Pass a `String` to `convert` or a `BytesView` to
 `convert_bytes`. Use `Mount::from_bytes` for raw fields, `Context::resolve`
