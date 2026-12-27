@@ -82,6 +82,16 @@ async fn FileProbes::kind(
 }
 
 ///|
+/// An explicit executable or shortcut extension stops the executable
+/// search. Other extensions, including .cmd and .dll, may still take .exe.
+fn may_append_exe(name : String) -> Bool {
+  if name.length() < 4 || name[name.length() - 4] != '.' {
+    return true
+  }
+  !(name[name.length() - 3:].to_upper() is ("EXE" | "LNK"))
+}
+
+///|
 /// Name conversion keeps the spelling of a dangling file symlink. Opening
 /// an input file requires a real regular file, even when it has a suffix.
 async fn FileProbes::executable(
@@ -280,7 +290,7 @@ async fn Host::candidate(
         path.windows_name(suffix=extension)
       }
     }
-    if !(purpose is ReadMode) {
+    if !(purpose is ReadMode) && may_append_exe(full) {
       let exe = suffixed(".exe")
       if self.files.executable(exe, purpose) {
         return (path, exe, ".exe")
@@ -471,7 +481,10 @@ async fn Host::open_input(self : Host, path : String) -> @fs.File? {
     Open(f) => (f, actual)
     Absent => {
       let exe = actual + ".exe"
-      if !mapped && exists_as(exe) is Some(Regular) && open_read(exe) is Open(f) {
+      if !mapped &&
+        may_append_exe(actual) &&
+        exists_as(exe) is Some(Regular) &&
+        open_read(exe) is Open(f) {
         (f, exe)
       } else {
         if windows &&

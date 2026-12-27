@@ -243,6 +243,13 @@ async fn Suite::standard(self : Suite) -> Unit {
   self.compare(["-d", "/dev/null"], status=2)
   self.compare(["-f", "/dev/null"])
   self.compare(["-f", "data/records"])
+  self.compare([
+    "-w", "data/repeat.exe", "data/repeat.EXE", "data/skip.lnk", "data/open.dll",
+    "data/run.cmd",
+  ])
+  self.compare(["-f", "data/repeat.exe"], status=1)
+  self.compare(["-f", "data/skip.lnk"], status=1)
+  self.compare(["-f", "data/run.cmd"])
   self.compare(["-f", "data"])
   self.compare(["-f", "missing-input"], status=1)
   self.compare(["-uf-"], input=b"C:/one\r\nD:/two\nE:/last")
@@ -450,6 +457,9 @@ fn main {
         force_symlink=true,
       )
     }
+  }
+  for leaf in ["repeat.exe", "skip.lnk", "open.dll", "run.cmd"] {
+    @fs.write_text(work + "/data/" + leaf + ".exe", "C:/real-input\n")
   }
   @fs.write_text(work + "/data/records.exe", "C:/input\nD:/final\n")
   @fs.write_text(work + "/stdin.dat", "")

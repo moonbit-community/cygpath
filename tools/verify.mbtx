@@ -234,6 +234,13 @@ async fn verify(cli : Program) -> Unit {
     input=b"-M /dev/tty\n-w /proc/version\n",
   )
   let file = cli.work + "/paths list"
+  @fs.write_binary(file + ".exe.exe", b"C:/unexpected\n")
+  cli.check(
+    ["-f", file + ".exe"],
+    b"",
+    status=1,
+    error=b"cygpath: No such file or directory\n",
+  )
   @fs.write_binary(file + ".exe", b"C:/suffix\n")
   cli.check(["-f", file], b"/cygdrive/c/suffix\n")
   @fs.write_binary(file, b"D:/exact\r\nE:/last")
