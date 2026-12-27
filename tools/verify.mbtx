@@ -71,7 +71,48 @@ async fn Program::check(
 }
 
 ///|
+/// Wait for each response before writing the next request. This exercises
+/// pipe flushing and ensures that metadata does not live across host reads.
+async fn Program::pipe(self : Program) -> Unit {
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      let child = @process.spawn(
+        group,
+        self.command,
+        [..self.leading, "-wf-"],
+        cwd=self.work,
+        extra_env={ "CYGPATH_ROOT": "" },
+        stdin=FeedFromParent,
+        stdout=Collect,
+        stderr=Collect,
+      )
+      let path = self.work + "/pipe-tool.exe"
+      async fn check_line(expected : Bytes) -> Unit {
+        child.stdin.write(b"pipe-tool\n")
+        assert_eq(
+          child.stdout.read_until(b"\n", include_delimiter=true),
+          Some(expected),
+        )
+      }
+      check_line(b"pipe-tool\n")
+      if @path.sep == '\\' {
+        @fs.write_text(path, "x")
+        check_line(b"pipe-tool.exe\n")
+        @fs.remove(path)
+      }
+      check_line(b"pipe-tool\n")
+      child.stdin.close()
+      assert_eq(child.stdout.read_all(), b"")
+      assert_eq(child.stderr.read_all(), b"")
+      assert_eq(child.wait(), 0)
+    })
+  })
+  self.passed += 1
+}
+
+///|
 async fn verify(cli : Program) -> Unit {
+  cli.pipe()
   cli.check(["-V"], b"cygpath (MoonBit) 0.4.0\nProfiles: cygwin, msys2\n")
   cli.check(["--help", "--bad"], b"Usage: cygpath", partial=true)
   cli.check(

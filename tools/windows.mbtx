@@ -206,10 +206,12 @@ async fn Suite::standard(self : Suite) -> Unit {
       "/proc/net/if_inet6", "/dev/mem", "/dev/kmsg", "/dev/kmem",
     ])
   }
-  self.compare([
-    "-w", "/proc/self/..", "/proc/self/../version", "/proc/self/./cwd", "/proc/self/../cygdrive/c",
-    "/proc/self/../../etc",
-  ])
+  for flag in ["-w", "-aw", "-m"] {
+    self.compare([
+      flag, "/proc/", "/proc/.", "/proc/net/..", "/proc/self/..", "/proc/self/../version",
+      "/proc/self/./cwd", "/proc/self/../cygdrive/c", "/proc/self/../../etc",
+    ])
+  }
   self.compare(["-w", "/dev/stdin/../foo"], status=1)
   self.compare(["-f", "/proc/self/cwd/data/records"])
   self.compare(["-wp", "/dev/null:/etc/fstab:/dev/urandom"])

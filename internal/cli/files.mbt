@@ -331,7 +331,13 @@ async fn Host::entity(
   lookup : Lookup,
   purpose : Purpose,
 ) -> String {
-  let { name, from, .. } = lookup
+  let { name, from, path, } = lookup
+  if path.node is Virtual(directory=true) &&
+    purpose is ConvertName(absolute=false) {
+    // Host lookup uses absolute paths. Virtual directories have no file
+    // to probe, so keep the lexical converter's directory terminator.
+    return self.context.resolve(name, from~, absolute=false).windows_name()
+  }
   let (path, full, suffix) = self.candidate(lookup, purpose)
   if purpose is ReadInput {
     match path.node {

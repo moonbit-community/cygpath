@@ -74,7 +74,10 @@ on the ordered path.
   prepares individual Windows arguments differently from lists at 259 UTF-16
   units. `WindowsInput::Argument` requests that behavior. The library's
   default `Path` accepts ordinary Windows paths directly. `ListMember` retains
-  narrow list semantics.
+  narrow list semantics. [Directory output checks](https://github.com/moonbit-community/cygpath/actions/runs/52102117891)
+  show why the CLI keeps the requested spelling for virtual directories.
+  In `/proc/self/..`, resolving the parent needs no process identifier.
+  Displaying `/proc/self` itself requires a Cygwin process.
 - [Cygwin mounts](https://cygwin.com/cygwin-ug-net/using.html) and
   [MSYS2 paths](https://www.msys2.org/docs/filesystem-paths/) have different
   conventions. Cygwin prefers the longest matching native prefix on reverse
@@ -146,8 +149,10 @@ moon package --list
 
 The process checks validate status, stderr and raw output, including file
 precedence, malformed input, encoding, paths with spaces, records split across
-reads, and successful output preceding an error. Pass `cli/cygpath@0.4.0`
-instead of local artifacts to exercise the published `moonx` command.
+reads, and successful output preceding an error. A live pipe test waits for
+each answer before sending the next request. On Windows it adds and removes
+an executable between requests. Pass `cli/cygpath@0.4.0` to exercise the
+published `moonx` command.
 
 [CI](../.github/workflows/check.yml) checks Linux, Windows and macOS. Windows
 additionally reads installed NLS files to compare legacy encodings across
