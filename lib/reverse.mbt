@@ -59,6 +59,40 @@ fn Context::absolute_windows(
 }
 
 ///|
+/// A plain absolute drive name can be normalized in one pass. Extended
+/// prefixes, dot components, extra separators and non-ASCII encodings need
+/// the full parser. Both paths still use the same ordered mount lookup.
+fn drive_key(path : BytesView) -> Bytes? {
+  if path.length() <= 3 ||
+    !has_drive(path) ||
+    !slash(path[2]) ||
+    slash(path[path.length() - 1]) {
+    return None
+  }
+  let mut simple = true
+  let key = Bytes::makei(path.length(), i => {
+    let b = path[i]
+    if i == 0 {
+      upper(b)
+    } else {
+      if b >= 128 || ((b == b'.' || slash(b)) && slash(path[i - 1])) {
+        simple = false
+      }
+      if b == b'\\' {
+        b'/'
+      } else {
+        b
+      }
+    }
+  })
+  if simple {
+    Some(key)
+  } else {
+    None
+  }
+}
+
+///|
 fn Context::to_posix(
   self : Context,
   path : BytesView,
@@ -66,24 +100,41 @@ fn Context::to_posix(
   prefix~ : UnixPrefix,
   kind~ : WindowsInput,
 ) -> Bytes raise ConversionError {
-  let input = if kind == Argument { wide_operand(path) } else { narrow(path) }
-  if input.has_prefix(b"/") && !input.has_prefix(b"//") {
-    return slashify(input)
+  let (key, slash_end, directory, unc) = if drive_key(path) is Some(key) {
+    (key, false, false, None)
+  } else {
+    let input = if kind == Argument { wide_operand(path) } else { narrow(path) }
+    if input.has_prefix(b"/") && !input.has_prefix(b"//") {
+      return slashify(input)
+    }
+    let parsed = parse(input, Windows)
+    match parsed.root {
+      Relative if !absolute => return parsed.spelling
+      DriveRelative(_) if !absolute && !parsed.tail.is_empty() =>
+        return parsed.spelling
+      _ => ()
+    }
+    let absolute_path = self.absolute_windows(parsed, posix=true)
+    let key = clean(absolute_path)
+    let slash_end = parsed.spelling.has_suffix(b"/")
+    let directory = slash_end ||
+      parsed.spelling.has_suffix(b"/.") ||
+      parsed.spelling.has_suffix(b"/..") ||
+      parsed.spelling is (b"." | b"..")
+    let unc = match absolute_path.root {
+      NetworkRoot =>
+        Some(
+          if kind == ListMember || input.has_prefix(b"\\??\\") {
+            slashify(input)
+          } else {
+            absolute_path.spelling
+          },
+        )
+      Drive(_) => None
+      _ => raise InvalidWindowsPrefix
+    }
+    (key, slash_end, directory, unc)
   }
-  let parsed = parse(input, Windows)
-  match parsed.root {
-    Relative if !absolute => return parsed.spelling
-    DriveRelative(_) if !absolute && !parsed.tail.is_empty() =>
-      return parsed.spelling
-    _ => ()
-  }
-  let absolute_path = self.absolute_windows(parsed, posix=true)
-  let key = clean(absolute_path)
-  let slash_end = parsed.spelling.has_suffix(b"/")
-  let directory = slash_end ||
-    parsed.spelling.has_suffix(b"/.") ||
-    parsed.spelling.has_suffix(b"/..") ||
-    parsed.spelling is (b"." | b"..")
   for mount in self.reverse {
     if matches(key, mount.windows, mount.case) {
       let rest = child(key, mount.windows.length())
@@ -103,37 +154,30 @@ fn Context::to_posix(
       )
     }
   }
-  match absolute_path.root {
-    NetworkRoot => {
-      if kind == ListMember || input.has_prefix(b"\\??\\") {
-        return slashify(input)
-      }
-      absolute_path.spelling
-    }
-    Drive(d) => {
-      let base = if prefix == ProcCygdrive {
-        b"/proc/cygdrive"
-      } else {
-        self.prefix
-      }
-      let suffix = key[3:]
-      let out = @buffer.Buffer(capacity=base.length() + suffix.length() + 3)
-      out.write_bytesview(base)
-      if base != b"/" {
-        out.write_byte(b'/')
-      }
-      out.write_byte(d + 32)
-      if !suffix.is_empty() {
-        out.write_byte(b'/')
-        out.write_bytesview(suffix)
-      }
-      if slash_end || (directory && !suffix.is_empty()) {
-        out.write_byte(b'/')
-      }
-      out.to_bytes()
-    }
-    _ => raise InvalidWindowsPrefix
+  if unc is Some(spelling) {
+    return spelling
   }
+  let d = key[0]
+  let base = if prefix == ProcCygdrive {
+    b"/proc/cygdrive"
+  } else {
+    self.prefix
+  }
+  let suffix = key[3:]
+  let out = @buffer.Buffer(capacity=base.length() + suffix.length() + 3)
+  out.write_bytesview(base)
+  if base != b"/" {
+    out.write_byte(b'/')
+  }
+  out.write_byte(d + 32)
+  if !suffix.is_empty() {
+    out.write_byte(b'/')
+    out.write_bytesview(suffix)
+  }
+  if slash_end || (directory && !suffix.is_empty()) {
+    out.write_byte(b'/')
+  }
+  out.to_bytes()
 }
 
 ///|

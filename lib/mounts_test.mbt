@@ -157,3 +157,21 @@ test "nested MSYS2 mounts preserve runtime ordering among unrelated aliases" {
     path,
   )
 }
+
+///|
+test "absolute drive operands share one mount rule across Windows spellings" {
+  let ctx = @lib.Context::new(mounts=[
+    @lib.Mount::new("/checkout", "D:/src", case=WindowsInsensitive),
+  ])
+  for
+    path in [
+      "d:\\SRC/Dir\\file.txt", "D:/sRc/Dir/file.txt", "D:/sRc/./Dir/file.txt", "D:/src//Dir/sub/../file.txt",
+      "\\\\?\\D:\\SRC\\Dir\\file.txt",
+    ] {
+    assert_eq(ctx.windows_to_posix_bytes(path), b"/checkout/Dir/file.txt")
+  }
+  assert_eq(
+    ctx.convert_list("d:\\SRC\\dir;d:\\src2\\leaf", from=Windows, to=Posix),
+    "/checkout/dir:/cygdrive/d/src2/leaf",
+  )
+}
